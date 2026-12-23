@@ -25,7 +25,7 @@ select{font:inherit;font-size:16px;min-height:48px;max-width:240px;border-radius
 #reel{position:fixed;border:3px solid #fff;border-radius:14px;box-shadow:0 0 0 100vmax rgba(8,10,18,.58);pointer-events:none}
 #toast{z-index:1;position:fixed;left:20px;top:20px;max-width:min(460px,calc(100% - 40px));background:var(--bar);border-radius:12px;padding:10px 16px}
 #dot{z-index:1;position:fixed;right:22px;top:22px;width:16px;height:16px;border-radius:50%;background:#ff5a47}
-#signs{position:fixed;right:20px;bottom:90px;width:min(360px,calc(100% - 40px));background:var(--bar);border-radius:16px;padding:18px 20px}
+#signs{max-height:calc(100% - 110px);overflow:auto;position:fixed;right:20px;bottom:90px;width:min(360px,calc(100% - 40px));background:var(--bar);border-radius:16px;padding:18px 20px}
 dl{margin:0;font-size:17px}dt{font-weight:700}dd{margin:0 0 8px;color:var(--soft)}dd:last-child{margin:0}
 @media (prefers-reduced-motion:reduce){#bar{transition:none}}
 </style>
@@ -34,7 +34,7 @@ dl{margin:0;font-size:17px}dt{font-weight:700}dd{margin:0 0 8px;color:var(--soft
 <canvas id="view" role="img" aria-label="You on the webcam, with the butterfly"></canvas>
 <section id="start"><h1>Flutter</h1><p id="hint">A butterfly that visits you on your webcam. Nothing is uploaded; the picture stays on your device.</p><button class="main" id="go">Start</button></section>
 <div id="reel" hidden></div><div id="toast" role="status" hidden></div><div id="dot" hidden></div>
-<section id="signs" hidden><dl><dt>One finger, or a hand from the side</dt><dd>It lands on your finger</dd><dt>Open hand, fingers up</dt><dd>It comes to play</dd><dt>Close your hand on it</dt><dd>Caught. Open to let it go</dd><dt>Two fingers in a V</dt><dd>It does loops</dd><dt>Finger and thumb in a ring</dt><dd>It flies through</dd><dt>No hands</dt><dd>It sits on your nose, ears, hair or shoulders. Move fast and it flies off</dd></dl></section>
+<section id="signs" hidden><dl><dt>One finger, or a hand from the side</dt><dd>It lands on your finger</dd><dt>Open hand, fingers up</dt><dd>It comes to play</dd><dt>Close your hand on it</dt><dd>Caught. Open to let it go</dd><dt>Two fingers in a V</dt><dd>It does loops</dd><dt>Finger and thumb in a ring</dt><dd>It flies through</dd><dt>Thumb and little finger out, like a phone</dt><dd>It fetches 7 friends</dd><dt>Thumbs up</dt><dd>The friends fly home</dd><dt>No hands</dt><dd>It sits on your nose, ears, hair or shoulders. Move fast and it flies off</dd></dl></section>
 <div id="bar" hidden><button id="rec">Record</button><button id="shape" aria-pressed="false">Reel frame</button><button id="help" aria-pressed="false">Hand signs</button><button id="track" aria-pressed="false">Show tracking</button><button id="full">Full screen</button><button id="stop">Stop</button><select id="which" aria-label="Webcam" hidden></select></div>
 <video id="video" playsinline muted hidden></video>
 <script src="butterfly.js"></script>
@@ -43,7 +43,6 @@ dl{margin:0;font-size:17px}dt{font-weight:700}dd{margin:0 0 8px;color:var(--soft
 <script>
 {
 const CHARACTER = 5 / 774;               // locked letter size, as in every other version
-const NEW_SIGNS = false;                 // the two signs for calling the friends and sending them home
 const $ = id => document.getElementById(id), view = $('view'), g = view.getContext('2d'), video = $('video'), canvas = (w = 1, h = 1) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const sheet = canvas(), cut = canvas(), cg = cut.getContext('2d'), art = new AsciiButterfly(sheet), body = createBody();
 let caption = '', trouble = ''; const TALK = { finger: 'I see a finger', play: 'I see an open hand', caught: 'You caught it', free: 'You let it go', trick: 'I see two fingers', through: 'I see a ring', visit: 'Coming to sit on you', startle: 'You moved, so it flew off', leave: 'Fetching the friends', arrive: 'Here they come' };
@@ -138,7 +137,7 @@ function frame() {
   if (stream) { grab(now); send(); }
   if (stream && film.length) {
     const t = now - (ready ? lag * 1000 : 0); let f = film[0]; for (const q of film) if (q.at <= t) f = q; shown = f.c; const k = Math.max(W / shown.width, H / shown.height), w = shown.width * k, h = shown.height * k; map = { x: (W - w) / 2, y: (H - h) / 2, w, h }; paintFilm(g);
-    if (now - lastBack > 1500) hand = you = null; else { const near = p => Math.min(...flock.bugs.filter(b => !b.hidden && b.z < 1.2 && !['free', 'leave', 'arrive'].includes(b.act)).map(b => Math.hypot(b.x - p.x, b.y - p.y) - Math.max(p.r * 2.4, b.u * 1.2)), 1) < 0; you = body.you(dt, bodyAt(f.at), W, H); hand = body.hands(dt, handsAt(f.at), near, W); mask = maskAt(f.at); if (hand && !NEW_SIGNS && (hand.sign === 'call' || hand.sign === 'bye')) hand.sign = null; }
+    if (now - lastBack > 1500) hand = you = null; else { const near = p => Math.min(...flock.bugs.filter(b => !b.hidden && b.z < 1.2 && !['free', 'leave', 'arrive'].includes(b.act)).map(b => Math.hypot(b.x - p.x, b.y - p.y) - Math.max(p.r * 2.4, b.u * 1.2)), 1) < 0; you = body.you(dt, bodyAt(f.at), W, H); hand = body.hands(dt, handsAt(f.at), near, W); mask = maskAt(f.at); }
   } else { g.fillStyle = '#f4f6f8'; g.fillRect(0, 0, W, H); hand = you = mask = null; }
   flock.live(dt, { hand, you, covered }); const lay = n => { const l = flock.paint(n); if (l.length) g.drawImage(sheet, 0, 0, W, H); return l; };
   const back = lay('back'); if (back.length && mask) over(back, () => { cg.save(); cg.translate(2 * map.x + map.w, 0); cg.scale(-1, 1); cg.imageSmoothingEnabled = true; cg.drawImage(mask.v.c, map.x, map.y, map.w, map.h); cg.restore(); });

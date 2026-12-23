@@ -7,6 +7,8 @@ A small ASCII butterfly that lives on your webcam. Hold up a finger and it lands
 - Close your hand on it: caught; open to let it go
 - Two fingers in a V: loops
 - Finger and thumb in a ring: it flies through
+- Thumb and little finger out, like a phone: it fetches 7 friends
+- Thumbs up: the friends fly home
 - No hands: it sits on your nose, ears, hair or shoulders, and flies off if you move fast
 
 It moves in depth: it can pass behind you or behind your hand. Reel frame records an upright 1080 x 1920 video.
