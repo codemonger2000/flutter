@@ -4,8 +4,8 @@
    3. For each character cell, pick the glyph whose ink sits where the model's ink sits.
    4. Draw the glyph grid (WebGL2, or 2D canvas where that is missing).
    Model axes: x = right wing, y = towards the head, z = up from the back.
-   Colours follow a red-spotted purple. The navy and orange are dark enough for the shadow
-   camera to take for a hand, so index.html must mask out the butterfly's own position. */
+   Several butterflies share one sheet: clear(), add(pose) for each, then show().
+   Only the part of the sheet that is in use is cleared and read, so a flock stays cheap. */
 'use strict';
 class AsciiButterfly {
   constructor(canvas) {
@@ -115,6 +115,27 @@ class AsciiButterfly {
     return { w, h, S, X0, top, bottom, over: paint(false), under: paint(true), isFore };
   }
 
+  /* ---------- Colours ----------
+     The same painted wing, recoloured: ramp runs from the darkest markings to the palest dots, spot is for the orange patches. */
+  static COLOURS = {
+    monarch: { ramp: [[26, 10, 6], [54, 18, 6], [226, 84, 6], [255, 150, 24], [255, 214, 120], [255, 250, 235]], spot: [255, 226, 90], body: [[16, 9, 6], [44, 24, 14], [190, 120, 60]] },
+    lemon: { ramp: [[34, 24, 4], [70, 48, 4], [238, 176, 0], [255, 222, 30], [255, 242, 130], [255, 255, 240]], spot: [235, 60, 30], body: [[24, 18, 6], [62, 46, 12], [200, 170, 70]] },
+    rose: { ramp: [[40, 4, 26], [84, 6, 52], [222, 22, 116], [255, 92, 166], [255, 176, 212], [255, 244, 250]], spot: [255, 206, 60], body: [[26, 6, 20], [66, 16, 48], [200, 100, 150]] },
+    leaf: { ramp: [[4, 28, 14], [6, 58, 28], [10, 146, 62], [70, 214, 84], [186, 246, 130], [246, 255, 230]], spot: [255, 176, 20], body: [[6, 20, 12], [16, 50, 28], [90, 170, 90]] },
+    violet: { ramp: [[24, 6, 44], [52, 12, 92], [122, 38, 208], [172, 98, 250], [216, 174, 255], [250, 242, 255]], spot: [255, 120, 60], body: [[18, 8, 34], [46, 22, 80], [150, 110, 200]] },
+    ruby: { ramp: [[36, 4, 6], [78, 6, 10], [206, 18, 24], [250, 66, 46], [255, 160, 110], [255, 244, 230]], spot: [255, 214, 70], body: [[24, 6, 8], [62, 14, 18], [190, 80, 70]] },
+    pearl: { ramp: [[30, 28, 40], [66, 60, 82], [206, 196, 214], [238, 230, 240], [252, 246, 250], [255, 255, 255]], spot: [255, 120, 30], body: [[24, 22, 30], [64, 58, 76], [170, 160, 180]] }
+  };
+  coat(name) {
+    this.coats ??= {}; if (this.coats[name]) return this.coats[name];
+    const c = AsciiButterfly.COLOURS[name]; if (!c) return this.coats[name] = { fore: this.fore, hind: this.hind, body: [[4, 6, 24], [8, 18, 48], [40, 120, 150]], shine: [.5, .9, 1], turn: [0, .6, 1], haze: [96, 120, 160] };
+    const at = [0, .1, .25, .48, .78, 1], dye = d => { const o = new Uint8ClampedArray(d); for (let i = 0; i < d.length; i += 4) { if (!d[i + 3]) continue; const r = d[i], g = d[i + 1], b = d[i + 2];
+      if (r > b + 24 && r > g) { const k = Math.min(1, r / 235); for (let q = 0; q < 3; q++) o[i + q] = c.spot[q] * k; continue; }
+      const t = Math.min(1, (r * .2 + g * .55 + b * .25) / 250); let n = 0; while (n < 4 && t > at[n + 1]) n++; const k = (t - at[n]) / (at[n + 1] - at[n]); for (let q = 0; q < 3; q++) o[i + q] = c.ramp[n][q] + (c.ramp[n + 1][q] - c.ramp[n][q]) * k; } return o; };
+    const wing = t => ({ ...t, over: dye(t.over), under: dye(t.under) }), m = c.ramp[3], top = Math.max(...m);
+    return this.coats[name] = { fore: wing(this.fore), hind: wing(this.hind), body: c.body, shine: [1, .95, .85], turn: m.map(v => v / top * .7), haze: [130, 130, 140] };
+  }
+
   /* ---------- Size and glyph shapes ---------- */
   resize(cssW, cssH, dpr, em) {
     const c = this.canvas; this.dpr = dpr;
@@ -124,6 +145,7 @@ class AsciiButterfly {
     this.bw = this.cols * 4; this.bh = this.rows * 6;
     const n = this.bw * this.bh;
     this.depth = new Float32Array(n); this.ink = new Float32Array(n); this.rgb = new Uint8Array(n * 3);
+    this.depth.fill(-1e9); this.used = []; this.sun = [-.38, .6, .7]; this.power = 1; this.dz = 0; this.fog = 0; this.mean = new Float32Array(this.cols * this.rows).fill(-1e9);
     this.cells = new Uint8Array(this.cols * this.rows * 4); this.tint = new Uint8Array(this.cols * this.rows * 4);
     this.buildGlyphs();
   }
@@ -159,7 +181,7 @@ class AsciiButterfly {
   /* ---------- 3D ---------- */
   project(x, y, z) {
     const m = this.m, c = this.c; x -= c[0]; y -= c[1]; z -= c[2];
-    const X = m[0] * x + m[1] * y + m[2] * z, Y = m[3] * x + m[4] * y + m[5] * z, Z = m[6] * x + m[7] * y + m[8] * z, f = this.unit / (1 - Z / 6.5);
+    const X = m[0] * x + m[1] * y + m[2] * z, Y = m[3] * x + m[4] * y + m[5] * z, Z = m[6] * x + m[7] * y + m[8] * z, f = this.unit / (1 - Z / 3.9);
     return [this.ox + X * f * 4 / this.cw, this.oy - Y * f * 6 / this.ch, Z];
   }
   put(i, z, r, g, b, ink) { this.depth[i] = z; this.ink[i] = ink; i *= 3; this.rgb[i] = r; this.rgb[i + 1] = g; this.rgb[i + 2] = b; }
@@ -170,9 +192,15 @@ class AsciiButterfly {
     for (let j = 0; j <= NY; j++) for (let i = 0; i <= NX; i++) {
       const u = i / NX, v = j / NY, a = u * W - tex.X0, b = tex.top - v * H;
       const x = a * cs - b * sn, y = a * sn + b * cs, t = angle + bend * x * x;
-      const lift = .05 * Math.sin(Math.min(1, Math.max(0, x)) * 3) + .012 * Math.sin(y * 9 + x * 4) * x - (tex.isFore ? 0 : .016);
+      const lift = .085 * Math.sin(Math.min(1, Math.max(0, x)) * 3) + .012 * Math.sin(y * 9 + x * 4) * x - (tex.isFore ? 0 : .016);
       const q = this.project(side * (.05 + x * Math.cos(t) - lift * Math.sin(t)), y + .05, .05 + x * Math.sin(t) + lift * Math.cos(t));
-      q.push(u * (tex.w - 1), v * (tex.h - 1)); P.push(q);
+      q.push(u * (tex.w - 1), v * (tex.h - 1), 0, 0, 0); P.push(q);
+    }
+    const px = this.cw / 4 / this.unit, py = this.ch / 6 / this.unit, at = (i, j) => P[j * (NX + 1) + i];
+    for (let j = 0; j <= NY; j++) for (let i = 0; i <= NX; i++) {
+      const a = at(Math.max(0, i - 1), j), b = at(Math.min(NX, i + 1), j), c = at(i, Math.max(0, j - 1)), d = at(i, Math.min(NY, j + 1)), q = at(i, j);
+      const ax = (b[0] - a[0]) * px, ay = (a[1] - b[1]) * py, az = b[2] - a[2], bx = (d[0] - c[0]) * px, by = (c[1] - d[1]) * py, bz = d[2] - c[2];
+      const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx, l = (nz < 0 ? -1 : 1) / (Math.hypot(nx, ny, nz) || 1); q[5] = nx * l; q[6] = ny * l; q[7] = nz * l;
     }
     for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
       const a = j * (NX + 1) + i;
@@ -185,31 +213,32 @@ class AsciiButterfly {
     const x0 = Math.max(0, Math.ceil(Math.min(A[0], B[0], C[0]))), x1 = Math.min(bw - 1, Math.floor(Math.max(A[0], B[0], C[0])));
     const y0 = Math.max(0, Math.ceil(Math.min(A[1], B[1], C[1]))), y1 = Math.min(bh - 1, Math.floor(Math.max(A[1], B[1], C[1])));
     const over = area * side > 0, d = over ? tex.over : tex.under;
-    // Surface normal in view space, for light and for the shimmer.
-    const px = this.cw / 4 / this.unit, py = this.ch / 6 / this.unit;
-    const ax = (B[0] - A[0]) * px, ay = -(B[1] - A[1]) * py, az = B[2] - A[2], bx = (C[0] - A[0]) * px, by = -(C[1] - A[1]) * py, bz = C[2] - A[2];
-    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; const nl = (nz < 0 ? -1 : 1) / (Math.hypot(nx, ny, nz) || 1); nx *= nl; ny *= nl; nz *= nl;
-    const light = Math.max(0, nx * -.42 + ny * .55 + nz * .72), shade = .7 + .3 * light, sheen = over ? Math.pow(Math.max(0, nx * -.2 + ny * .3 + nz * .93), 16) * 26 : 0, turn = (1 - nz) * 46;
+    const [lx, ly, lz] = this.sun, power = this.power, dz = this.dz, fog = this.fog, { shine: S, turn: V, haze: F } = this.skin;
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       const w1 = ((x - A[0]) * (C[1] - A[1]) - (y - A[1]) * (C[0] - A[0])) / area, w2 = ((B[0] - A[0]) * (y - A[1]) - (B[1] - A[1]) * (x - A[0])) / area;
       if (w1 < -.001 || w2 < -.001 || w1 + w2 > 1.001) continue;
       const i = y * bw + x, z = A[2] + w1 * (B[2] - A[2]) + w2 * (C[2] - A[2]);
-      if (z <= depth[i]) continue;
+      if (z + dz <= depth[i]) continue;
       const t = (((A[4] + w1 * (B[4] - A[4]) + w2 * (C[4] - A[4])) | 0) * tex.w + ((A[3] + w1 * (B[3] - A[3]) + w2 * (C[3] - A[3])) | 0)) * 4;
       if (!(d[t + 3] > 127)) continue;
-      const r = Math.min(255, d[t] * shade), g = Math.min(255, d[t + 1] * shade + sheen + turn * .6), b = Math.min(255, d[t + 2] * (.35 + .65 * shade) + sheen + turn);
-      this.put(i, z, r, g, b, 1.12 - (r * .36 + g * .5 + b * .14) / 240);
+      // Light rolls over the bent wing; the part nearer to us is brighter than the part further off.
+      const w0 = 1 - w1 - w2, nx = A[5] * w0 + B[5] * w1 + C[5] * w2, ny = A[6] * w0 + B[6] * w1 + C[6] * w2, nz = A[7] * w0 + B[7] * w1 + C[7] * w2;
+      const lit = Math.max(0, nx * lx + ny * ly + nz * lz), near = z < -.9 ? .68 : z > .7 ? 1.2 : .977 + z * .325, shade = (.5 + 1.05 * lit * lit + .12 * Math.max(0, -ny)) * near * power * (over ? 1 : .86);
+      let h = nx * lx * .5 + ny * ly * .5 + nz * (lz + 1) * .5; h = Math.max(0, h) / .9; h *= h; h *= h; h *= h; const sheen = (h * h * 80 + h * 16) * power * (over ? 1 : .55), turn = (1 - Math.abs(nz)) * 26 * shade;
+      const mix = (c, f) => { const v = c + (f - c) * fog; return v > 255 ? 255 : v; };
+      const r = mix(d[t] * shade + sheen * S[0] + turn * V[0], F[0]), g = mix(d[t + 1] * shade + sheen * S[1] + turn * V[1], F[1]), b = mix(d[t + 2] * (.2 + .8 * shade) + sheen * S[2] + turn * V[2], F[2]);
+      this.put(i, z + dz, r, g, b, 1.12 - (r * .36 + g * .5 + b * .14) / 240);
     }
   }
   // A lit ball. Body, eyes, legs and antennae are all chains of these.
   ball(x, y, z, r, col, grain = 0, squash = 1) {
-    const [sx, sy, sz] = this.project(x, y, z), { bw, bh, depth } = this, f = this.unit / (1 - sz / 6.5);
+    const [sx, sy, sz] = this.project(x, y, z), { bw, bh, depth } = this, f = this.unit / (1 - sz / 3.9);
     const rx = Math.max(.75, r * f * 4 / this.cw), ry = Math.max(.75, r * f * 6 / this.ch) * squash;
     for (let Y = Math.max(0, Math.ceil(sy - ry)); Y <= Math.min(bh - 1, sy + ry); Y++) for (let X = Math.max(0, Math.ceil(sx - rx)); X <= Math.min(bw - 1, sx + rx); X++) {
       const a = (X - sx) / rx, b = (Y - sy) / ry, q = a * a + b * b; if (q > 1) continue;
-      const n = Math.sqrt(1 - q), Z = sz + n * r, i = Y * bw + X; if (Z <= depth[i]) continue;
-      const l = Math.max(0, a * -.42 - b * .55 + n * .72), hair = grain * (((X * 73 ^ Y * 151) & 15) / 15 - .5);
-      this.put(i, Z, col[0] + l * 26, col[1] + l * 40, Math.min(255, col[2] + l * 50), 1.02 - l * .5 + hair);
+      const n = Math.sqrt(1 - q), Z = sz + n * r, i = Y * bw + X; if (Z + this.dz <= depth[i]) continue;
+      const l = Math.pow(Math.max(0, a * this.sun[0] - b * this.sun[1] + n * this.sun[2]), 1.6) * 1.5 * this.power, hair = grain * (((X * 73 ^ Y * 151) & 15) / 15 - .5);
+      this.put(i, Z + this.dz, Math.min(255, col[0] + l * this.glint[0]), col[1] + l * this.glint[1], Math.min(255, col[2] + l * this.glint[2]), 1.02 - l * .5 + hair);
     }
   }
   static curve3(P, n) {
@@ -219,48 +248,60 @@ class AsciiButterfly {
   }
   // legs: 0 tucked for flight, 1 standing. walk: step phase. gait: 0 still, 1 stepping.
   body(time, legs = 1, walk = 0, gait = 0) {
-    const dark = [4, 6, 24], mid = [8, 18, 48], pale = [40, 120, 150];
-    for (let i = 0; i <= 64; i++) {            // abdomen, in segments
-      const k = i / 64, seg = (k * 8) % 1, r = .068 * Math.pow(Math.sin(Math.PI * (.14 + .86 * (1 - k)) * .62 + .08), .8) * (1 - .55 * k * k) * (1 - .13 * Math.pow(Math.abs(seg - .5) * 2, 4));
+    const [dark, mid, pale] = this.skin.body, glint = dark[2] > dark[0] ? [44, 66, 84] : [84, 66, 50]; this.glint = glint;
+    for (let i = 0; i <= 40; i++) {            // abdomen, in segments
+      const k = i / 40, seg = (k * 8) % 1, r = .086 * Math.pow(Math.sin(Math.PI * (.14 + .86 * (1 - k)) * .62 + .08), .8) * (1 - .55 * k * k) * (1 - .13 * Math.pow(Math.abs(seg - .5) * 2, 4));
       this.ball(0, -.1 - k * .56, .01 - k * k * .07 + Math.sin(time * 2) * .008 * k, r, seg < .22 ? pale : k > .9 ? dark : mid, .3);
     }
     for (let i = 0; i <= 26; i++) {            // furry thorax
-      const k = i / 26, r = .055 + .052 * Math.sin(Math.PI * (.12 + k * .8));
+      const k = i / 26, r = .068 + .066 * Math.sin(Math.PI * (.12 + k * .8));
       this.ball(0, -.11 + k * .36, .02, r, i % 9 < 2 ? mid : dark, .55);
     }
-    this.ball(0, .3, .02, .068, dark, .4);
+    this.ball(0, .3, .02, .08, dark, .4);
     for (const s of [-1, 1]) {
-      this.ball(s * .047, .325, .03, .04, [20, 24, 70]); this.ball(s * .058, .34, .046, .013, [235, 245, 255]);
+      this.ball(s * .055, .325, .035, .047, [20, 24, 70]); this.ball(s * .072, .345, .062, .015, [235, 245, 255]);
       const sway = Math.sin(time * 1.7 + s) * .025;
-      const ant = AsciiButterfly.curve3([[s * .025, .35, .06], [s * .07, .56, .16], [s * .2, .78, .22 + sway], [s * .36 + sway, .98, .2 + sway]], 72);
-      ant.forEach((p, i) => this.ball(...p, i > 63 ? .011 + .011 * Math.sin((i - 63) / 9 * 2.4) : .0072 + (i % 6 < 2 ? .0022 : 0), dark));
+      const ant = AsciiButterfly.curve3([[s * .025, .35, .06], [s * .07, .56, .16], [s * .2, .78, .22 + sway], [s * .36 + sway, .98, .2 + sway]], 36);
+      ant.forEach((p, i) => this.ball(...p, i > 31 ? .012 + .012 * Math.sin((i - 31) / 5 * 2.4) : .0085, dark));
       this.ball(s * .022, .372, -.012, .02, mid);           // palps
       [[.17, .2, .3], [.06, .02, .02], [-.05, -.16, -.26]].forEach(([y, k, f], j) => {
-        AsciiButterfly.curve3([[s * .04, y, -.05], [s * .16, y + (k - y) * .3, -.02], [s * .2, k, -.1], [s * .17, k, -.2], [s * .16, k, -.26], [s * .17, f, -.33], [s * .2, f + (j ? -.04 : .05), -.37]], 22)
+        AsciiButterfly.curve3([[s * .04, y, -.05], [s * .16, y + (k - y) * .3, -.02], [s * .2, k, -.1], [s * .17, k, -.2], [s * .16, k, -.26], [s * .17, f, -.33], [s * .2, f + (j ? -.04 : .05), -.37]], 10)
           .forEach((p, i) => {
-            const far = i / 137, step = walk + ((j % 2 ? 1 : 0) + (s > 0 ? 1 : 0)) * Math.PI;   // three feet down at a time
+            const far = i / 21, step = walk + ((j % 2 ? 1 : 0) + (s > 0 ? 1 : 0)) * Math.PI;   // three feet down at a time
             const y = p[1] - (1 - legs) * far * .3 + gait * far * .075 * Math.sin(step), z = -.05 + (p[2] + .05) * (.25 + .75 * legs) + gait * far * .06 * Math.max(0, Math.cos(step));
-            this.ball(p[0], y, z, .0125 - i * .00005, dark);
+            this.ball(p[0], y, z, 0.0135 - i * .0003, dark);
           });
       });
     }
-    for (let i = 0; i < 60; i++) { const a = i / 60 * 13, r = .052 * (1 - i / 75); this.ball(0, .385 + Math.cos(a + 1.6) * r, -.05 + Math.sin(a + 1.6) * r, .006, dark); }  // coiled tongue
+    for (let i = 0; i < 24; i++) { const a = i / 24 * 13, r = .052 * (1 - i / 30); this.ball(0, .385 + Math.cos(a + 1.6) * r, -.05 + Math.sin(a + 1.6) * r, .006, dark); }  // coiled tongue
   }
 
-  /* pose: { m: 3x3 view rotation (rows), centre, x, y, unit (css px), wing, lag, time, legs, walk, gait } */
-  draw(p) {
-    this.depth.fill(-1e9); this.m = p.m; this.c = p.centre; this.unit = p.unit * this.dpr;
-    this.ox = p.x * this.dpr * 4 / this.cw; this.oy = p.y * this.dpr * 6 / this.ch;
+  clear() {
+    const { bw, cols, depth, cells, tint, mean } = this;
+    for (const [x0, y0, x1, y1] of this.used) for (let y = y0; y <= y1; y++) { for (let k = 0; k < 6; k++) { const o = (y * 6 + k) * bw; depth.fill(-1e9, o + x0 * 4, o + x1 * 4 + 4); } const o = y * cols; cells.fill(0, (o + x0) * 4, (o + x1) * 4 + 4); tint.fill(0, (o + x0) * 4, (o + x1) * 4 + 4); mean.fill(-1e9, o + x0, o + x1 + 1); }
+    this.used = [];
+  }
+  /* pose: { m: 3x3 view rotation (rows), centre, x, y, unit (css px), wing, lag, time, legs, walk, gait,
+     deep: how far behind the others (same length as unit), fog: 0 to 1 for distance } */
+  add(p) {
+    const u = p.unit * this.dpr, r = u * 1.95, X = p.x * this.dpr, Y = p.y * this.dpr, c = [Math.max(0, (X - r) / this.cw | 0), Math.max(0, (Y - r) / this.ch | 0), Math.min(this.cols - 1, (X + r) / this.cw | 0), Math.min(this.rows - 1, (Y + r) / this.ch | 0)];
+    if (X + r < 0 || Y + r < 0 || c[2] < c[0] || c[3] < c[1]) return; this.used.push(c);
+    this.skin = this.coat(p.coat || 'blue'); this.m = p.m; this.c = p.centre; this.unit = u; this.dz = -(p.deep || 0); this.fog = p.fog || 0; this.ox = X * 4 / this.cw; this.oy = Y * 6 / this.ch;
     for (const s of [-1, 1]) {
-      this.wing(this.hind, s, p.wing * .94 - p.lag * .06, -p.lag * .16, -.02);
-      this.wing(this.fore, s, p.wing, -p.lag * .2, .03);
+      this.wing(this.skin.hind, s, p.wing * .94 - p.lag * .06, -p.lag * .16, -.02);
+      this.wing(this.skin.fore, s, p.wing, -p.lag * .2, .03);
     }
     this.body(p.time, p.legs, p.walk, p.gait);
-    this.toCells(); this.paintCells();
   }
-  toCells() {
-    const { cols, rows, bw, depth, ink, rgb, cells, tint, lut } = this, v = [0, 0, 0, 0, 0, 0], box = this.box = [cols, rows, -1, -1];     // box: cells in use
-    for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
+  show() { this.box = [this.cols, this.rows, -1, -1]; for (const u of this.used) this.toMean(u); for (const u of this.used) this.toCells(u); this.paintCells(); }
+  // Mean depth of each character, so a character just behind something can be darkened: wing over wing, wing over body.
+  toMean([x0, y0, x1, y1]) {
+    const { cols, bw, depth, mean } = this;
+    for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) { let m = -1e9; const o = cy * 6 * bw + cx * 4; for (const k of [1, bw * 2 + 2, bw * 3 + 1, bw * 5 + 2]) if (depth[o + k] > m) m = depth[o + k]; mean[cy * cols + cx] = m; }
+  }
+  toCells([X0, Y0, X1, Y1]) {
+    const { cols, rows, bw, depth, ink, rgb, cells, tint, lut, box, mean } = this, v = [0, 0, 0, 0, 0, 0];     // box: cells in use
+    for (let cy = Y0; cy <= Y1; cy++) for (let cx = X0; cx <= X1; cx++) {
       const o = (cy * cols + cx) * 4; let r = 0, g = 0, b = 0, sum = 0, top = 0, full = 0;
       for (let q = 0; q < 6; q++) {
         let s = 0; const bx = cx * 4 + (q & 1) * 2, by = cy * 6 + (q >> 1) * 2;
@@ -279,13 +320,14 @@ class AsciiButterfly {
       const id = lut[key];
       // Characters take a deeper, richer version of the colour. Fully covered cells also get a
       // lighter version of the same hue behind them, so the white page cannot wash them out.
-      r /= sum; g /= sum; b /= sum; const m = (r + g + b) / 3, hi = Math.max(r, g, b, 1), up = Math.pow(255 / hi, hi < 150 ? .2 : .2 + Math.min(1, (hi - 150) / 60) * .3);
+      let dim = 1; { const me = mean[cy * cols + cx]; for (const [ax, ay, w] of [[-1, 0, 1], [1, 0, 1], [0, -1, 1], [0, 1, 1], [-2, -1, .6], [2, -1, .6], [0, -2, .7]]) { const X = cx + ax, Y = cy + ay; if (X < 0 || Y < 0 || X >= cols || Y >= rows) continue; const gap = mean[Y * cols + X] - me; if (gap > .13) dim = Math.min(dim, 1 - w * Math.min(.52, gap * .9)); } }
+      sum /= dim; r /= sum; g /= sum; b /= sum; const m = (r + g + b) / 3, hi = Math.max(r, g, b, 1), up = Math.pow(255 / hi, .09);       // hardly lifted, so light and shade stay visible
       const rich = c => Math.max(0, Math.min(255, (m + (c - m) * 1.45) * .92));
       cells[o] = rich(r); cells[o + 1] = rich(g); cells[o + 2] = rich(b); cells[o + 3] = id;
       const lit = c => Math.max(0, Math.min(255, (m + (c - m) * 1.25) * up)); tint[o] = lit(r); tint[o + 1] = lit(g); tint[o + 2] = lit(b); tint[o + 3] = full > 22 ? this.pop * 255 : 0;
       if (full > 22) {                         // keep the letters readable against their tint
         const lum = tint[o] * .3 + tint[o + 1] * .55 + tint[o + 2] * .15;
-        for (let q = 0; q < 3; q++) cells[o + q] = lum < 58 ? Math.min(255, tint[o + q] * 1.3 + [14, 46, 74][q]) : tint[o + q] * (lum > 170 ? .5 : .3);
+        for (let q = 0; q < 3; q++) cells[o + q] = lum < 58 ? Math.min(255, tint[o + q] * 1.3 + 64 * tint[o + q] / Math.max(tint[o], tint[o + 1], tint[o + 2], 1)) : tint[o + q] * (lum > 170 ? .5 : .3);
       }
     }
   }

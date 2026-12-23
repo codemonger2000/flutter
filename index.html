@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<!-- Nothing may leave this device: the page may only load its own files, so nothing can be sent elsewhere. -->
+<!-- Nothing may leave this device: the page may only load its own files. -->
 <meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob: data:; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Flutter</title>
@@ -22,8 +22,9 @@ h1{margin:0;font-size:clamp(52px,9vw,128px);line-height:.95}#start p{margin:0;ma
 #bar{position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px 20px;background:var(--bar);transition:transform .25s}
 body.idle #bar{transform:translateY(110%)}#rec.on{background:#ff5a47;border-color:#ff5a47;color:#1c0300;font-weight:700}
 select{font:inherit;font-size:16px;min-height:48px;max-width:240px;border-radius:12px;border:1.5px solid var(--line);background:#0b0d14;color:var(--ink);padding:0 10px;margin-left:auto}
-#toast{position:fixed;left:20px;top:20px;max-width:min(460px,calc(100% - 40px));background:var(--bar);border-radius:12px;padding:10px 16px}
-#dot{position:fixed;right:22px;top:22px;width:16px;height:16px;border-radius:50%;background:#ff5a47}
+#reel{position:fixed;border:3px solid #fff;border-radius:14px;box-shadow:0 0 0 100vmax rgba(8,10,18,.58);pointer-events:none}
+#toast{z-index:1;position:fixed;left:20px;top:20px;max-width:min(460px,calc(100% - 40px));background:var(--bar);border-radius:12px;padding:10px 16px}
+#dot{z-index:1;position:fixed;right:22px;top:22px;width:16px;height:16px;border-radius:50%;background:#ff5a47}
 #signs{position:fixed;right:20px;bottom:90px;width:min(360px,calc(100% - 40px));background:var(--bar);border-radius:16px;padding:18px 20px}
 dl{margin:0;font-size:17px}dt{font-weight:700}dd{margin:0 0 8px;color:var(--soft)}dd:last-child{margin:0}
 @media (prefers-reduced-motion:reduce){#bar{transition:none}}
@@ -32,99 +33,135 @@ dl{margin:0;font-size:17px}dt{font-weight:700}dd{margin:0 0 8px;color:var(--soft
 <body>
 <canvas id="view" role="img" aria-label="You on the webcam, with the butterfly"></canvas>
 <section id="start"><h1>Flutter</h1><p id="hint">A butterfly that visits you on your webcam. Nothing is uploaded; the picture stays on your device.</p><button class="main" id="go">Start</button></section>
-<div id="toast" role="status" hidden></div><div id="dot" hidden></div>
-<section id="signs" hidden><dl><dt>One finger, or a hand from the side</dt><dd>It lands on your finger</dd><dt>Open hand, fingers up</dt><dd>It comes to play</dd><dt>Close your hand on it</dt><dd>Caught. Open to let it go</dd><dt>Two fingers in a V</dt><dd>It does loops</dd><dt>Finger and thumb in a ring</dt><dd>It flies through</dd><dt>No hands</dt><dd>It visits your head or shoulder</dd></dl></section>
-<div id="bar" hidden><button id="rec">Record</button><button id="help" aria-pressed="false">Hand signs</button><button id="track" aria-pressed="false">Show tracking</button><button id="full">Full screen</button><button id="stop">Stop</button><select id="which" aria-label="Webcam" hidden></select></div>
+<div id="reel" hidden></div><div id="toast" role="status" hidden></div><div id="dot" hidden></div>
+<section id="signs" hidden><dl><dt>One finger, or a hand from the side</dt><dd>It lands on your finger</dd><dt>Open hand, fingers up</dt><dd>It comes to play</dd><dt>Close your hand on it</dt><dd>Caught. Open to let it go</dd><dt>Two fingers in a V</dt><dd>It does loops</dd><dt>Finger and thumb in a ring</dt><dd>It flies through</dd><dt>No hands</dt><dd>It sits on your nose, ears, hair or shoulders. Move fast and it flies off</dd></dl></section>
+<div id="bar" hidden><button id="rec">Record</button><button id="shape" aria-pressed="false">Reel frame</button><button id="help" aria-pressed="false">Hand signs</button><button id="track" aria-pressed="false">Show tracking</button><button id="full">Full screen</button><button id="stop">Stop</button><select id="which" aria-label="Webcam" hidden></select></div>
 <video id="video" playsinline muted hidden></video>
 <script src="butterfly.js"></script>
 <script src="body.js"></script>
-<script src="life.js"></script>
+<script src="flock.js"></script>
 <script>
 {
 const CHARACTER = 5 / 774;               // locked letter size, as in every other version
-const $ = id => document.getElementById(id), view = $('view'), g = view.getContext('2d'), video = $('video'), bug = document.createElement('canvas'), cut = document.createElement('canvas'), cg = cut.getContext('2d');
-const art = new AsciiButterfly(bug), body = createBody();
-let caption = ''; const TALK = { friend: 'I see a finger', play: 'I see an open hand', caught: 'You caught it', free: 'You let it go', trick: 'I see two fingers', through: 'I see a ring', visit: 'Coming to visit you', drift: 'It floated off' };
-const life = createLife(art, act => { caption = TALK[act] || ''; });
-let trouble = ''; const W = 1280; let H = 720, D = 1, stream = null, hand = null, you = null, points = null, map = null;
+const NEW_SIGNS = false;                 // the two signs for calling the friends and sending them home
+const $ = id => document.getElementById(id), view = $('view'), g = view.getContext('2d'), video = $('video'), canvas = (w = 1, h = 1) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const sheet = canvas(), cut = canvas(), cg = cut.getContext('2d'), art = new AsciiButterfly(sheet), body = createBody();
+let caption = '', trouble = ''; const TALK = { finger: 'I see a finger', play: 'I see an open hand', caught: 'You caught it', free: 'You let it go', trick: 'I see two fingers', through: 'I see a ring', visit: 'Coming to sit on you', startle: 'You moved, so it flew off', leave: 'Fetching the friends', arrive: 'Here they come' };
+const flock = createFlock(art, act => { caption = TALK[act] || ''; });
+const W = 1280; let H = 720, D = 1, stream = null, hand = null, you = null, map = null, frameBox = null, recorder = null;
 
 function resize() {
   if (recorder) return;                  // a video keeps its shape until it is finished
   H = Math.round(W * Math.max(.4, Math.min(1.9, innerHeight / innerWidth))); D = Math.max(1, Math.min(1.5, innerWidth * (devicePixelRatio || 1) / W));
-  view.width = cut.width = Math.round(W * D / 2) * 2; view.height = cut.height = Math.round(H * D / 2) * 2; life.resize(W, H, H * .02, H * CHARACTER, D);
+  view.width = cut.width = Math.round(W * D / 2) * 2; view.height = cut.height = Math.round(H * D / 2) * 2;
+  const h = Math.min(H, W * 16 / 9), w = h * 9 / 16; frameBox = $('shape').getAttribute('aria-pressed') === 'true' ? { x: (W - w) / 2, y: (H - h) / 2, w, h } : null; flock.resize(W, H, H * CHARACTER, D, frameBox); outline();
 }
-/* ---------- The tracker runs in its own thread, so the butterfly never stutters ---------- */
-const bytes = id => { const s = atob($(id).textContent), a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); $(id).remove(); return a; };
-// As a website the tracker comes as separate files from the same address; in the single file it is built in.
-const FILES = { js: ['e-js', 'vision_bundle.cjs'], loader: ['e-loader', 'vision_wasm_internal.js'], wasm: ['e-wasm', 'vision_wasm_internal.wasm'], hand: ['e-hand', 'hand.task'], pose: ['e-pose', 'pose.task'] };
-const site = !$('e-js'), parcel = site ? Promise.all(Object.entries(FILES).map(async ([k, [, f]]) => { const r = await fetch('vendor/' + f); if (!r.ok) throw r.status; return [k, new Uint8Array(await r.arrayBuffer())]; })).then(Object.fromEntries) : null;
-if (parcel) parcel.catch(() => { trouble = 'The hand tracking could not be downloaded. Check your connection and reload the page.'; });
-let engine = null, ready = false, busy = false, sentAt = 0, gotAt = 0, poseAt = 0, seenTime = -1, speed = 0;
+function outline() {
+  const o = $('reel'); o.hidden = !frameBox || !stream; if (o.hidden) return; const k = Math.min(innerWidth / W, innerHeight / H), x = (innerWidth - W * k) / 2, y = (innerHeight - H * k) / 2; Object.assign(o.style, { left: x + frameBox.x * k + 'px', top: y + frameBox.y * k + 'px', width: frameBox.w * k + 'px', height: frameBox.h * k + 'px' });
+}
+/* ---------- The tracker runs in its own thread, so the butterflies never stutter ---------- */
+const FILES = { js: 'vision_bundle.cjs', loader: 'vision_wasm_internal.js', wasm: 'vision_wasm_internal.wasm', hand: 'hand.task', pose: 'pose.task' };
+const parcel = Promise.all(Object.entries(FILES).map(async ([k, f]) => { const r = await fetch('vendor/' + f); if (!r.ok) throw r.status; return [k, new Uint8Array(await r.arrayBuffer())]; })).then(Object.fromEntries);
+parcel.catch(() => { trouble = 'The hand tracking could not be downloaded. Check your connection and reload the page.'; });
+let engine = null, ready = false, busy = false, sentAt = 0, turn = 0, speed = 0, lastBack = 0, lag = .06;
+const seen = { hands: [], body: [], mask: [] };      // the last few results, each with the time of the frame it came from
 async function wake() {
   if (engine) return;
   const code = `(() => { const get = self.fetch.bind(self); self.fetch = (a, b) => /^(blob|data):/.test(String(a && a.url || a)) ? get(a, b) : Promise.resolve(new Response('{}')); let H, P, n = 0; onmessage = async e => { const m = e.data; try {
     if (m.js) { const u = (b, t) => URL.createObjectURL(new Blob([b], { type: t })), files = { wasmLoaderPath: u(m.loader, 'text/javascript'), wasmBinaryPath: u(m.wasm, 'application/wasm') };
       const box = { exports: {} }; new Function('exports', 'module', new TextDecoder().decode(m.js))(box.exports, box); const V = box.exports;
-      const make = delegate => V.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: m.hand.slice(), delegate }, runningMode: 'VIDEO', numHands: 2 });
       const pic = new OffscreenCanvas(640, 360); pic.getContext('2d').fillRect(0, 0, 640, 360); const time = q => { let t = 0; q.detectForVideo(pic, ++n); q.detectForVideo(pic, ++n); const a = performance.now(); for (let i = 0; i < 5; i++) q.detectForVideo(pic, ++n); return (performance.now() - a) / 5; };
-      H = await make('CPU'); const cpu = time(H); let chip = null, gpu = 1e9;             // keep whichever is quicker on this laptop
-      if (cpu > 9) try { chip = await make('GPU'); gpu = time(chip); } catch {}
-      if (chip && gpu < cpu * .75) { H.close(); H = chip; } else if (chip) chip.close();
-      P = await V.PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: m.pose, delegate: 'CPU' }, runningMode: 'VIDEO', numPoses: 1 }); postMessage({ ready: true, cpu, gpu }); return; }
-    const h = H.detectForVideo(m.pic, m.t), p = m.body ? P.detectForVideo(m.pic, m.t) : null; m.pic.close(); postMessage({ hands: h.landmarks, world: h.worldLandmarks, body: p && (p.landmarks[0] || []) });
+      const best = async make => { let a = await make('CPU'), cpu = time(a), chip = null, gpu = 1e9; if (cpu > 9) try { chip = await make('GPU'); gpu = time(chip); } catch {} if (chip && gpu < cpu * .75) { a.close(); a = chip; } else if (chip) chip.close(); return a; };       // keep whichever is quicker on this device
+      H = await best(delegate => V.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: m.hand.slice(), delegate }, runningMode: 'VIDEO', numHands: 2 }));
+      P = await V.PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: m.pose, delegate: 'CPU' }, runningMode: 'VIDEO', numPoses: 1, outputSegmentationMasks: true }); postMessage({ ready: true }); return; }
+    if (m.what === 'hands') { const h = H.detectForVideo(m.pic, ++n + m.t); m.pic.close(); postMessage({ at: m.at, hands: h.landmarks, world: h.worldLandmarks }); return; }
+    const p = P.detectForVideo(m.pic, ++n + m.t); m.pic.close(); let mask = null; const s = p.segmentationMasks && p.segmentationMasks[0];
+    if (s) { const f = s.getAsFloat32Array(), w = s.width, h = s.height, mw = 256, mh = Math.round(256 * h / w), a = new Uint8ClampedArray(mw * mh * 4); for (let y = 0; y < mh; y++) for (let x = 0; x < mw; x++) a[(y * mw + x) * 4 + 3] = Math.max(0, Math.min(1, (f[((y + .5) * h / mh | 0) * w + ((x + .5) * w / mw | 0)] - .3) / .4)) * 255; mask = { a, w: mw, h: mh }; }
+    if (p.close) p.close(); postMessage({ at: m.at, body: p.landmarks[0] || null, mask }, mask ? [mask.a.buffer] : []);
   } catch (x) { postMessage({ error: String(x && x.message || x) }); } }; })();`;
   try { engine = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))); } catch (e) { trouble = 'Hand tracking could not start here. Try the latest Chrome, Edge or Safari.'; return; }
   engine.onerror = () => { trouble = 'Hand tracking stopped. Reload the page to start it again.'; };
   engine.onmessage = ({ data: m }) => {
     busy = false; if (m.error) { console.warn(m.error); trouble = ready ? '' : 'Hand tracking could not start here. Try the latest Chrome, Edge or Safari.'; return; }
-    if (m.ready) { ready = true; console.info('tracker ms: processor ' + m.cpu.toFixed(0) + ', graphics ' + (m.gpu < 1e8 ? m.gpu.toFixed(0) : '-')); return; }
-    if (!stream || !map) return; const now = performance.now(), dt = Math.min(.25, (now - (gotAt || now - 40)) / 1000); gotAt = now; speed += (1 / dt - speed) * .1;
-    const put = q => ({ x: map.x + (1 - q.x) * map.w, y: map.y + q.y * map.h, v: q.visibility ?? 1 });       // mirrored, like the picture
-    const { b } = life; hand = body.hands(dt, m.hands.map((h, i) => ({ p: h.map(put), w: m.world[i] })), { x: b.x, y: b.y, u: life.unit, free: ['play', 'friend', 'fly', 'hello', 'glide', 'drift', 'visit', 'caught'].includes(life.act) }, W);
-    if (m.body) { points = m.body.length ? m.body.map(put) : null; you = body.you(Math.min(.8, (now - poseAt) / 1000 || .15), points, W, H); poseAt = now; }
+    if (m.ready) { ready = true; return; } if (!stream || !map) return;
+    const now = performance.now(); speed += (1000 / Math.max(5, now - (lastBack || now - 100)) - speed) * .1; lastBack = now;
+    const put = q => ({ x: map.x + (1 - q.x) * map.w, y: map.y + q.y * map.h, v: q.visibility ?? 1 }), keep = (l, v) => { l.push({ at: m.at, v }); if (l.length > 5) l.shift(); };       // mirrored, like the picture
+    if (m.hands) keep(seen.hands, m.hands.map((h, i) => ({ p: h.map(put), w: m.world[i] }))); else { keep(seen.body, m.body && m.body.map(put)); if (m.mask) { const c = canvas(m.mask.w, m.mask.h); c.getContext('2d').putImageData(new ImageData(m.mask.a, m.mask.w, m.mask.h), 0, 0); keep(seen.mask, { c, a: m.mask.a, w: m.mask.w, h: m.mask.h }); } }
+    // The picture waits just long enough for the tracking to catch up, so feet stay glued to a moving finger.
+    const list = m.hands ? seen.hands : seen.body, gap = list.length > 1 ? m.at - list[list.length - 2].at : 60; lag += (Math.max(.03, Math.min(.13, (now - m.at + gap) / 1000)) - lag) * .06;
   };
-  let load; try { load = site ? await parcel : Object.fromEntries(Object.entries(FILES).map(([k, [id]]) => [k, bytes(id)])); } catch { return; } engine.postMessage(load, Object.values(load).map(a => a.buffer));
+  let load; try { load = await parcel; } catch { return; } engine.postMessage(load, Object.values(load).map(a => a.buffer));
+}
+const film = []; let filmed = -1, spare = [], shown = null;             // the last few webcam frames
+function grab(now) {
+  if (video.currentTime === filmed || video.readyState < 2) return; filmed = video.currentTime; const vw = video.videoWidth, vh = video.videoHeight; let c = spare.pop(); if (!c || c.width !== vw || c.height !== vh) c = canvas(vw, vh); c.getContext('2d').drawImage(video, 0, 0); film.push({ at: now, c });
+  while (film.length > 1 && film[1].at < now - 170) spare.push(film.shift().c);
 }
 async function send() {
-  if (!ready || busy || !stream || video.readyState < 2 || video.currentTime === seenTime) return;
-  busy = true; seenTime = video.currentTime; const t = performance.now(), withBody = t - poseAt > (hand && hand.sign ? 700 : 160);
-  try { const w = 640, pic = await createImageBitmap(video, { resizeWidth: w, resizeHeight: Math.round(w * video.videoHeight / video.videoWidth) }); engine.postMessage({ pic, t: sentAt = Math.max(sentAt + 1, t), body: withBody }, [pic]); } catch { busy = false; }
+  const f = film[film.length - 1]; if (!ready || busy || !f || f.at === sentAt) return; busy = true; sentAt = f.at;
+  const signs = hand && hand.sign && !flock.sitting, what = signs ? (turn++ % 4 === 3 ? 'body' : 'hands') : turn++ % 2 ? 'body' : 'hands';
+  try { const pic = await createImageBitmap(f.c, { resizeWidth: 640, resizeHeight: Math.round(640 * f.c.height / f.c.width) }); engine.postMessage({ pic, at: f.at, t: Math.round(f.at), what }, [pic]); } catch { busy = false; }
 }
+// Where the points were at the moment of the frame on screen: between two results, or the newest one.
+const mid = (a, b, k) => a.map((q, i) => ({ x: q.x + (b[i].x - q.x) * k, y: q.y + (b[i].y - q.y) * k, z: (q.z || 0) + ((b[i].z || 0) - (q.z || 0)) * k, v: b[i].v }));
+function between(list, t, blend) { if (!list.length) return null; let i = list.length - 1; while (i > 0 && list[i - 1].at >= t) i--; const b = list[i], a = list[i - 1]; return !a || t >= b.at ? b.v : blend(a.v, b.v, Math.max(0, Math.min(1, (t - a.at) / (b.at - a.at)))); }
+const handsAt = t => between(seen.hands, t, (a, b, k) => b.map(h => { const o = a.reduce((m, q) => { const d = Math.hypot(q.p[9].x - h.p[9].x, q.p[9].y - h.p[9].y); return d < m[1] ? [q, d] : m; }, [null, W * .25])[0]; return o ? { p: mid(o.p, h.p, k), w: k > .5 ? h.w : o.w } : h; })) || [];
+const bodyAt = t => between(seen.body, t, (a, b, k) => a && b ? mid(a, b, k) : b);
+const maskAt = t => seen.mask.reduce((m, q) => !m || Math.abs(q.at - t) < Math.abs(m.at - t) ? q : m, null);
+let mask = null; const covered = (x, y) => { if (!mask || !map) return 0; const m = mask.v, u = (1 - (x - map.x) / map.w) * m.w | 0, v = (y - map.y) / map.h * m.h | 0; return u < 0 || v < 0 || u >= m.w || v >= m.h ? 0 : m.a[(v * m.w + u) * 4 + 3] / 255; };
+
 /* ---------- Picture ---------- */
 const FINGERS = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
-function handOver() {                      // paint the hand again on top, so the butterfly can go behind it
-  const h = body.raw.reduce((a, q) => !a || (hand && Math.hypot(q.palm.x - hand.palm.x, q.palm.y - hand.palm.y) < Math.hypot(a.palm.x - hand.palm.x, a.palm.y - hand.palm.y)) ? q : a, null); if (!h) return;
-  const p = h.p, r = h.palm.r / .42; cg.setTransform(D, 0, 0, D, 0, 0); cg.globalCompositeOperation = 'source-over'; cg.clearRect(0, 0, W, H); cg.filter = 'blur(2px)'; cg.strokeStyle = cg.fillStyle = '#000'; cg.lineCap = cg.lineJoin = 'round';
-  cg.lineWidth = r * .2; for (const f of FINGERS) { cg.beginPath(); f.forEach(i => cg.lineTo(p[i].x, p[i].y)); cg.stroke(); }
-  cg.beginPath(); [0, 1, 5, 9, 13, 17].forEach(i => cg.lineTo(p[i].x, p[i].y)); cg.closePath(); cg.fill(); cg.lineWidth = r * .24; cg.stroke(); cg.filter = 'none';
-  cg.globalCompositeOperation = 'source-in'; film(cg); g.drawImage(cut, 0, 0, W, H);
+const paintFilm = (c, src = shown) => { c.save(); c.translate(2 * map.x + map.w, 0); c.scale(-1, 1); c.drawImage(src, map.x, map.y, map.w, map.h); c.restore(); };
+// Paint part of the footage again over the butterflies in "list", wherever "shape" is drawn, so they pass behind it.
+function over(list, shape) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const b of list) { x0 = Math.min(x0, b.x - b.u * 1.7); x1 = Math.max(x1, b.x + b.u * 1.7); y0 = Math.min(y0, b.y - b.u * 1.7); y1 = Math.max(y1, b.y + b.u * 1.7); } x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); const w = Math.min(W, Math.ceil(x1)) - x0, h = Math.min(H, Math.ceil(y1)) - y0; if (w < 1 || h < 1) return;
+  cg.setTransform(D, 0, 0, D, 0, 0); cg.save(); cg.beginPath(); cg.rect(x0, y0, w, h); cg.clip(); cg.globalCompositeOperation = 'source-over'; cg.clearRect(x0, y0, w, h); shape(); cg.globalCompositeOperation = 'source-in'; paintFilm(cg); cg.restore(); g.drawImage(cut, x0 * D, y0 * D, w * D, h * D, x0, y0, w, h);
 }
-const film = c => { c.save(); c.translate(2 * map.x + map.w, 0); c.scale(-1, 1); c.drawImage(video, map.x, map.y, map.w, map.h); c.restore(); };
-let last = performance.now(), frames = 0, fps = 0, dark = 0;
+function handShape() {
+  const h = body.raw.reduce((a, q) => !a || (hand && Math.hypot(q.palm.x - hand.palm.x, q.palm.y - hand.palm.y) < Math.hypot(a.palm.x - hand.palm.x, a.palm.y - hand.palm.y)) ? q : a, null); if (!h) return;
+  const p = h.p, r = h.palm.r / .42; cg.filter = 'blur(2px)'; cg.strokeStyle = cg.fillStyle = '#000'; cg.lineCap = cg.lineJoin = 'round'; cg.lineWidth = r * .2; for (const f of FINGERS) { cg.beginPath(); f.forEach(i => cg.lineTo(p[i].x, p[i].y)); cg.stroke(); }
+  cg.beginPath(); [0, 1, 5, 9, 13, 17].forEach(i => cg.lineTo(p[i].x, p[i].y)); cg.closePath(); cg.fill(); cg.lineWidth = r * .24; cg.stroke(); cg.filter = 'none';
+}
+const blob = canvas(64, 64); { const c = blob.getContext('2d'), f = c.createRadialGradient(32, 32, 0, 32, 32, 32); f.addColorStop(0, 'rgba(0,0,0,1)'); f.addColorStop(.45, 'rgba(0,0,0,.6)'); f.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = f; c.fillRect(0, 0, 64, 64); }
+function shadows() {                       // on the person: under the feet when it sits, further off and softer when it flies past
+  for (const b of flock.bugs) {
+    if (b.hidden || flock.layerOf(b) !== 'front') continue; const sat = b.m.sat && (b.act === 'visit' || b.act === 'finger'), open = .45 + .75 * Math.abs(Math.cos(b.mid + b.amp * Math.sin(b.phase)));
+    if (sat) { g.globalAlpha = .42; g.drawImage(blob, b.x - b.u * .55, b.y + b.u * .3, b.u * 1.1, b.u * .3); g.globalAlpha = .2; g.drawImage(blob, b.x - b.u * open - sun * b.u * .5, b.y + b.u * .25, b.u * 2 * open, b.u * .75); continue; }
+    const off = b.u * (.6 + Math.max(0, 1 - b.z) * 6), x = b.x - sun * off, y = b.y + off, a = covered(x, y); if (a < .1) continue; g.globalAlpha = .3 * a; g.drawImage(blob, x - b.u * 1.15 * open, y - b.u * .5, b.u * 2.3 * open, b.u);
+  }
+  g.globalAlpha = 1;
+}
+let last = performance.now(), frames = 0, fps = 0, dark = 0, sun = -.4;
 function frame() {
-  requestAnimationFrame(frame); const now = performance.now(), dt = Math.min(.05, (now - last) / 1000); last = now; frames++;
-  g.setTransform(D, 0, 0, D, 0, 0);
-  if (stream && video.readyState >= 2) { const k = Math.max(W / video.videoWidth, H / video.videoHeight), w = video.videoWidth * k, h = video.videoHeight * k; map = { x: (W - w) / 2, y: (H - h) / 2, w, h }; film(g); send(); if (now - gotAt > 1200) hand = you = null; }
-  else { g.fillStyle = '#f4f6f8'; g.fillRect(0, 0, W, H); hand = you = null; }
-  life.live(dt, hand, you); life.paint(now / 1000); g.drawImage(bug, 0, 0, W, H);
-  if (life.b.behind && stream && map) handOver();
+  requestAnimationFrame(frame); const now = performance.now(), dt = Math.max(.001, Math.min(.05, (now - last) / 1000)); last = now; frames++; g.setTransform(D, 0, 0, D, 0, 0);
+  if (stream) { grab(now); send(); }
+  if (stream && film.length) {
+    const t = now - (ready ? lag * 1000 : 0); let f = film[0]; for (const q of film) if (q.at <= t) f = q; shown = f.c; const k = Math.max(W / shown.width, H / shown.height), w = shown.width * k, h = shown.height * k; map = { x: (W - w) / 2, y: (H - h) / 2, w, h }; paintFilm(g);
+    if (now - lastBack > 1500) hand = you = null; else { const near = p => Math.min(...flock.bugs.filter(b => !b.hidden && b.z < 1.2 && !['free', 'leave', 'arrive'].includes(b.act)).map(b => Math.hypot(b.x - p.x, b.y - p.y) - Math.max(p.r * 2.4, b.u * 1.2)), 1) < 0; you = body.you(dt, bodyAt(f.at), W, H); hand = body.hands(dt, handsAt(f.at), near, W); mask = maskAt(f.at); if (hand && !NEW_SIGNS && (hand.sign === 'call' || hand.sign === 'bye')) hand.sign = null; }
+  } else { g.fillStyle = '#f4f6f8'; g.fillRect(0, 0, W, H); hand = you = mask = null; }
+  flock.live(dt, { hand, you, covered }); const lay = n => { const l = flock.paint(n); if (l.length) g.drawImage(sheet, 0, 0, W, H); return l; };
+  const back = lay('back'); if (back.length && mask) over(back, () => { cg.save(); cg.translate(2 * map.x + map.w, 0); cg.scale(-1, 1); cg.imageSmoothingEnabled = true; cg.drawImage(mask.v.c, map.x, map.y, map.w, map.h); cg.restore(); });
+  const palm = lay('palm'); if (palm.length && shown && stream) over(palm, handShape); if (stream) shadows(); lay('front');
+  if (recorder && recorder.crop) { const c = recorder.crop, b = recorder.box; c.imageSmoothingQuality = 'high'; c.drawImage(view, b.x * D, b.y * D, b.w * D, b.h * D, 0, 0, 1080, 1920); }
   if (stream && $('track').getAttribute('aria-pressed') === 'true') marks();
 }
 function marks() {
   g.lineWidth = 3; g.strokeStyle = '#19c3dc'; g.fillStyle = '#ffd24a';
   for (const h of body.raw) { for (const f of FINGERS) { g.beginPath(); g.moveTo(h.p[0].x, h.p[0].y); f.forEach(i => g.lineTo(h.p[i].x, h.p[i].y)); g.stroke(); } for (const i of [4, 8, 12, 16, 20]) { g.beginPath(); g.arc(h.p[i].x, h.p[i].y, 6, 0, 7); g.fill(); } if (h.hole) { g.beginPath(); g.arc(h.hole.x, h.hole.y, h.hole.r, 0, 7); g.stroke(); } }
-  g.fillStyle = '#3fe08f'; if (you) for (const q of you.seats) if (q) { g.beginPath(); g.arc(q.x, q.y, 7, 0, 7); g.fill(); }
+  g.fillStyle = '#3fe08f'; if (you) for (const q of you.seats) { g.beginPath(); g.arc(q.x, q.y, 6, 0, 7); g.fill(); }
 }
 setInterval(() => { fps = frames; frames = 0; }, 1000);
-/* ---------- One line of help, only when it is needed ---------- */
-let hintUntil = 0; const tiny = document.createElement('canvas'); tiny.width = 32; tiny.height = 18; const tg = tiny.getContext('2d', { willReadFrequently: true });
+/* ---------- One line of help, only when it is needed. Also reads the light in the room. ---------- */
+let hintUntil = 0; const tiny = canvas(32, 18), tg = tiny.getContext('2d', { willReadFrequently: true });
 setInterval(() => {
   if (!stream) { $('toast').hidden = true; return; }
-  if (video.readyState >= 2) { tg.drawImage(video, 0, 0, 32, 18); const d = tg.getImageData(0, 0, 32, 18).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += Math.max(d[i], d[i + 1], d[i + 2]); dark = s / 576 < 38 ? dark + 1 : 0; }
-  const on = $('track').getAttribute('aria-pressed') === 'true';
-  const t = trouble || (!ready ? 'Getting the hand tracking ready' : performance.now() < hintUntil ? 'Hold up one finger and keep it still' : dark > 6 && !hand ? 'It is too dark to see your hands. Switch on a light' : on ? (body.raw.length ? caption || 'I see a hand, but not a sign' : you ? 'I see you' : 'I see nobody') + `. ${Math.round(speed)} looks and ${fps} frames a second` : '');
+  if (shown) { tg.drawImage(shown, 0, 0, 32, 18); const d = tg.getImageData(0, 0, 32, 18).data; let s = 0, l = 0, r = 0; for (let i = 0; i < d.length; i += 4) { const v = Math.max(d[i], d[i + 1], d[i + 2]); s += v; (i / 4 % 32 < 16) ? r += v : l += v; } dark = s / 576 < 38 ? dark + 1 : 0;       // the picture is mirrored
+    sun += (Math.max(-.6, Math.min(.6, (r - l) / (s || 1) * 2.2 || -.2)) - sun) * .15; art.sun = [sun, .6, Math.sqrt(1 - .36 - sun * sun * .8)]; art.power += (Math.max(.82, Math.min(1.12, .78 + s / 576 / 255 * .5)) - art.power) * .15; }
+  const on = $('track').getAttribute('aria-pressed') === 'true', outside = frameBox && you && (you.x < frameBox.x + you.w * .4 || you.x > frameBox.x + frameBox.w - you.w * .4);
+  const t = trouble || (!ready ? 'Getting the hand tracking ready' : outside ? 'Move into the frame' : performance.now() < hintUntil ? 'Hold up one finger and keep it still' : dark > 6 && !hand ? 'It is too dark to see your hands. Switch on a light' : on ? (body.raw.length || you ? caption || 'I see you' : 'I see nobody') + `. ${Math.round(speed)} looks and ${fps} frames a second` : '');
   $('toast').hidden = !t; if (t && $('toast').textContent !== t) $('toast').textContent = t;
-  if (!ready) hintUntil = performance.now() + 9000; else if (hand && hand.sign) hintUntil = 0;
+  if (!ready) hintUntil = performance.now() + 7000; else if (hand && hand.sign) hintUntil = 0;
 }, 300);
 /* ---------- Camera and buttons ---------- */
 const why = e => ({ NotAllowedError: 'The webcam is blocked. Allow the camera for this page in your browser, then press Start again.', NotFoundError: 'No webcam was found on this device.', NotReadableError: 'Another app is using the webcam. Close it and press Start again.' })[e && e.name] || 'The webcam could not start. Try the latest Chrome, Edge or Safari.';
@@ -134,29 +171,30 @@ async function start(id) {
     halt(true); const size = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, s = await navigator.mediaDevices.getUserMedia({ audio: false, video: id ? { deviceId: { exact: id }, ...size } : { facingMode: 'user', ...size } });
     stream = s; video.srcObject = s; await video.play(); const tr = s.getVideoTracks()[0]; tr.onended = () => { if (stream === s) { halt(); $('hint').textContent = 'The webcam was unplugged or taken by another app. Press Start to try again.'; } };
     const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); $('which').replaceChildren(...cams.map((d, i) => new Option(d.label || 'Webcam ' + (i + 1), d.deviceId))); $('which').value = tr.getSettings().deviceId || ''; $('which').hidden = cams.length < 2;
-    $('start').hidden = true; $('bar').hidden = false; hintUntil = performance.now() + 9000; navigator.wakeLock?.request('screen').catch(() => {}); life.choose('auto'); stir(); setTimeout(wake, 60);
+    $('start').hidden = true; $('bar').hidden = false; hintUntil = performance.now() + 9000; navigator.wakeLock?.request('screen').catch(() => {}); outline(); stir(); setTimeout(wake, 60);
   } catch (e) { halt(); $('hint').textContent = why(e); }
   $('go').disabled = false;
 }
-function halt(quiet) { if (recorder) recorder.stop(); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; hand = you = points = null; body.raw = []; body.reset(); if (quiet) return; $('start').hidden = false; $('bar').hidden = $('signs').hidden = true; $('help').setAttribute('aria-pressed', false); document.body.classList.remove('idle'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
-let recorder = null;
+function halt(quiet) { if (recorder) recorder.stop(); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; hand = you = mask = shown = null; film.length = 0; for (const k in seen) seen[k].length = 0; body.raw = []; body.reset(); $('reel').hidden = true; if (quiet) return; $('start').hidden = false; $('bar').hidden = $('signs').hidden = true; $('help').setAttribute('aria-pressed', false); document.body.classList.remove('idle'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
 function record() {
   if (recorder) { recorder.stop(); return; }
-  const type = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)), parts = [], film = view.captureStream(30);
-  const r = recorder = new MediaRecorder(film, { mimeType: type, videoBitsPerSecond: 12e6 }); r.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
-  r.onstop = () => { recorder = null; film.getTracks().forEach(t => t.stop()); $('rec').textContent = 'Record'; $('rec').classList.remove('on'); $('dot').hidden = true; resize(); const a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0'); a.href = URL.createObjectURL(new Blob(parts, { type })); a.download = `Flutter ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}.${type.includes('mp4') ? 'mp4' : 'webm'}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+  const type = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)), parts = [], reel = frameBox && canvas(1080, 1920), crop = reel && reel.getContext('2d'); if (crop) { crop.fillStyle = '#000'; crop.fillRect(0, 0, 1080, 1920); }
+  const out = (reel || view).captureStream(30), r = recorder = new MediaRecorder(out, { mimeType: type, videoBitsPerSecond: 12e6 }); r.crop = crop; r.box = frameBox; r.ondataavailable = e => { if (e.data.size) parts.push(e.data); }; $('shape').disabled = true;
+  r.onstop = () => { recorder = null; out.getTracks().forEach(t => t.stop()); $('shape').disabled = false; $('rec').textContent = 'Record'; $('rec').classList.remove('on'); $('dot').hidden = true; resize(); const a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0'); a.href = URL.createObjectURL(new Blob(parts, { type })); a.download = `Flutter ${reel ? 'reel ' : ''}${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}.${type.includes('mp4') ? 'mp4' : 'webm'}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
   r.start(1000); $('rec').textContent = 'Stop and save'; $('rec').classList.add('on'); $('dot').hidden = false;
 }
 let still = 0; function stir() { document.body.classList.remove('idle'); clearTimeout(still); still = setTimeout(() => { if (stream && $('signs').hidden && !$('bar').contains(document.activeElement && document.activeElement.matches(':focus-visible') ? document.activeElement : null)) document.body.classList.add('idle'); }, 3000); }
 for (const n of ['pointermove', 'pointerdown', 'keydown']) addEventListener(n, stir);
 const flip = b => { const v = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', v); return v; };
 $('go').onclick = () => start(); $('stop').onclick = () => halt(); $('rec').onclick = record; $('which').onchange = e => start(e.target.value);
+$('shape').onclick = e => { if (recorder) return; flip(e.currentTarget); resize(); };
 $('help').onclick = e => { $('signs').hidden = !flip(e.currentTarget); }; $('track').onclick = e => flip(e.currentTarget);
 $('full').onclick = () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); };
 addEventListener('fullscreenchange', () => { $('full').textContent = document.fullscreenElement ? 'Leave full screen' : 'Full screen'; });
 addEventListener('resize', resize);
-resize(); life.choose('auto'); document.fonts.load('700 20px "IBM Plex Mono"').then(resize, () => {}); frame();
-window.flutter = { life, body, get hand() { return hand; }, get you() { return you; }, get ready() { return ready; }, get trouble() { return trouble; }, get speed() { return speed; } };
+resize(); document.fonts.load('700 20px "IBM Plex Mono"').then(resize, () => {}); frame();
+Object.keys(AsciiButterfly.COLOURS).forEach((n, i) => setTimeout(() => art.coat(n), 1500 + i * 250));      // mix the friends' colours ahead of time
+window.flutter = { flock, body, art, get hand() { return hand; }, get you() { return you; }, get ready() { return ready; }, get trouble() { return trouble; }, get speed() { return speed; }, get lag() { return lag; }, get fps() { return fps; } };
 }
 </script>
 </body>
