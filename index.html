@@ -87,7 +87,7 @@ async function wake() {
   if (engine) return;
   const code = `(() => { const get = self.fetch.bind(self); self.fetch = (a, b) => /^(blob|data):/.test(String(a && a.url || a)) ? get(a, b) : Promise.resolve(new Response('{}')); let H, P, n = 0; onmessage = async e => { const m = e.data; try {
     if (m.js) { const u = (b, t) => URL.createObjectURL(new Blob([b], { type: t })), files = { wasmLoaderPath: u(m.loader, 'text/javascript'), wasmBinaryPath: u(m.wasm, 'application/wasm') };
-      const box = { exports: {} }; new Function('exports', 'module', new TextDecoder().decode(m.js))(box.exports, box); const V = box.exports;
+      const box = { exports: {} }; new Function('exports', 'module', 'navigator', new TextDecoder().decode(m.js))(box.exports, box, { userAgent: 'Chrome', platform: '' });       /* it judges the browser by name and turns away Chrome on iPhone, which works */ const V = box.exports;
       const pic = new OffscreenCanvas(512, 512); pic.getContext('2d').fillRect(0, 0, 512, 512); const time = q => { let t = 0; q.detectForVideo(pic, ++n); q.detectForVideo(pic, ++n); const a = performance.now(); for (let i = 0; i < 5; i++) q.detectForVideo(pic, ++n); return (performance.now() - a) / 5; };
       const best = async make => { let a = await make('CPU'), cpu = time(a), chip = null, gpu = 1e9; if (cpu > 9 && !m.apple) try { chip = await make('GPU'); gpu = time(chip); } catch {} if (chip && gpu < cpu * .75) { a.close(); a = chip; } else if (chip) chip.close(); return a; };       // keep whichever is quicker on this device
       H = await best(delegate => V.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: m.hand.slice(), delegate }, runningMode: 'VIDEO', numHands: m.count }));
