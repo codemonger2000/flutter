@@ -24,18 +24,20 @@ body.idle #bar{transform:translateY(110%)}#rec.on{background:#ff5a47;border-colo
 select{font:inherit;font-size:16px;min-height:48px;max-width:240px;border-radius:12px;border:1.5px solid var(--line);background:#0b0d14;color:var(--ink);padding:0 10px;margin-left:auto}
 #reel{position:fixed;border:3px solid #fff;border-radius:14px;box-shadow:0 0 0 100vmax rgba(8,10,18,.58);pointer-events:none}
 #toast{z-index:1;position:fixed;left:20px;top:20px;max-width:min(460px,calc(100% - 40px));background:var(--bar);border-radius:12px;padding:10px 16px}
+#count{z-index:1;position:fixed;right:52px;top:20px;min-width:92px;text-align:center;background:var(--bar);border-radius:18px;padding:4px 22px;font-size:64px;font-weight:700;line-height:1.2}
+#flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .45s}#flash.on{opacity:.85;transition:none}
 #dot{z-index:1;position:fixed;right:22px;top:22px;width:16px;height:16px;border-radius:50%;background:#ff5a47}
 #signs{max-height:calc(100% - 110px);overflow:auto;position:fixed;right:20px;bottom:90px;width:min(360px,calc(100% - 40px));background:var(--bar);border-radius:16px;padding:18px 20px}
 dl{margin:0;font-size:17px}dt{font-weight:700}dd{margin:0 0 8px;color:var(--soft)}dd:last-child{margin:0}
-@media (prefers-reduced-motion:reduce){#bar{transition:none}}
+@media (prefers-reduced-motion:reduce){#bar,#flash{transition:none}#flash.on{opacity:.3}}
 </style>
 </head>
 <body>
 <canvas id="view" role="img" aria-label="You on the webcam, with the butterfly"></canvas>
 <section id="start"><h1>Flutter</h1><p id="hint">A butterfly that visits you on your webcam. Nothing is uploaded; the picture stays on your device.</p><button class="main" id="go">Start</button></section>
-<div id="reel" hidden></div><div id="toast" role="status" hidden></div><div id="dot" hidden></div>
+<div id="reel" hidden></div><div id="count" role="status" hidden></div><div id="flash"></div><div id="toast" role="status" hidden></div><div id="dot" hidden></div>
 <section id="signs" hidden><dl><dt>One finger, or a hand from the side</dt><dd>It lands on your finger</dd><dt>Open hand, fingers up</dt><dd>It comes to play</dd><dt>Close your hand on it</dt><dd>Caught. Open to let it go</dd><dt>Two fingers in a V</dt><dd>It does loops</dd><dt>Finger and thumb in a ring</dt><dd>It flies through</dd><dt>Thumb and little finger out, like a phone</dt><dd>It fetches 7 friends</dd><dt>Thumbs up</dt><dd>The friends fly home</dd><dt>No hands</dt><dd>It sits on your nose, ears, hair or shoulders. Move fast and it flies off</dd></dl></section>
-<div id="bar" hidden><button id="rec">Record</button><button id="shape" aria-pressed="false">Reel frame</button><button id="help" aria-pressed="false">Hand signs</button><button id="track" aria-pressed="false">Show tracking</button><button id="full">Full screen</button><button id="stop">Stop</button><select id="which" aria-label="Webcam" hidden></select></div>
+<div id="bar" hidden><button id="snap">Take picture</button><button id="rec">Record</button><button id="shape" aria-pressed="false">Reel frame</button><button id="help" aria-pressed="false">Hand signs</button><button id="track" aria-pressed="false">Show tracking</button><button id="full">Full screen</button><button id="stop">Stop</button><select id="which" aria-label="Webcam" hidden></select></div>
 <video id="video" playsinline muted hidden></video>
 <script src="butterfly.js"></script>
 <script src="body.js"></script>
@@ -126,8 +128,8 @@ const blob = canvas(64, 64); { const c = blob.getContext('2d'), f = c.createRadi
 function shadows() {                       // on the person: under the feet when it sits, further off and softer when it flies past
   for (const b of flock.bugs) {
     if (b.hidden || flock.layerOf(b) !== 'front') continue; const sat = b.m.sat && (b.act === 'visit' || b.act === 'finger'), open = .45 + .75 * Math.abs(Math.cos(b.mid + b.amp * Math.sin(b.phase)));
-    if (sat) { g.globalAlpha = .42; g.drawImage(blob, b.x - b.u * .55, b.y + b.u * .3, b.u * 1.1, b.u * .3); g.globalAlpha = .2; g.drawImage(blob, b.x - b.u * open - sun * b.u * .5, b.y + b.u * .25, b.u * 2 * open, b.u * .75); continue; }
-    const off = b.u * (.6 + Math.max(0, 1 - b.z) * 6), x = b.x - sun * off, y = b.y + off, a = covered(x, y); if (a < .1) continue; g.globalAlpha = .3 * a; g.drawImage(blob, x - b.u * 1.15 * open, y - b.u * .5, b.u * 2.3 * open, b.u);
+    if (sat) { g.globalAlpha = .2; g.drawImage(blob, b.x - b.u * .55, b.y + b.u * .3, b.u * 1.1, b.u * .3); g.globalAlpha = .08; g.drawImage(blob, b.x - b.u * open - sun * b.u * .5, b.y + b.u * .25, b.u * 2 * open, b.u * .75); continue; }
+    const off = b.u * (.6 + Math.max(0, 1 - b.z) * 6), x = b.x - sun * off, y = b.y + off, a = covered(x, y); if (a < .1) continue; g.globalAlpha = .12 * a; g.drawImage(blob, x - b.u * 1.15 * open, y - b.u * .5, b.u * 2.3 * open, b.u);
   }
   g.globalAlpha = 1;
 }
@@ -174,18 +176,26 @@ async function start(id) {
   } catch (e) { halt(); $('hint').textContent = why(e); }
   $('go').disabled = false;
 }
-function halt(quiet) { if (recorder) recorder.stop(); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; hand = you = mask = shown = null; film.length = 0; for (const k in seen) seen[k].length = 0; body.raw = []; body.reset(); $('reel').hidden = true; if (quiet) return; $('start').hidden = false; $('bar').hidden = $('signs').hidden = true; $('help').setAttribute('aria-pressed', false); document.body.classList.remove('idle'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+function halt(quiet) { uncount(); if (recorder) recorder.stop(); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; hand = you = mask = shown = null; film.length = 0; for (const k in seen) seen[k].length = 0; body.raw = []; body.reset(); $('reel').hidden = true; if (quiet) return; $('start').hidden = false; $('bar').hidden = $('signs').hidden = true; $('help').setAttribute('aria-pressed', false); document.body.classList.remove('idle'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+const save = (blob, kind, end) => { const a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0'); a.href = URL.createObjectURL(blob); a.download = `Flutter ${kind}${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}.${end}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+// A picture after 3 seconds, so there is time to put a hand up. Inside the reel frame it is upright, 1080 x 1920.
+let countdown = 0; const uncount = () => { clearTimeout(countdown); countdown = 0; $('count').hidden = true; $('snap').textContent = 'Take picture'; };
+function snap(n = 3) {
+  if (n) { $('snap').textContent = 'Cancel picture'; $('count').hidden = false; $('count').textContent = n; countdown = setTimeout(() => snap(n - 1), 1000); return; }
+  uncount(); const b = frameBox || { x: 0, y: 0, w: W, h: H }, c = frameBox ? canvas(1080, 1920) : canvas(view.width, view.height), x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(view, b.x * D, b.y * D, b.w * D, b.h * D, 0, 0, c.width, c.height); const kind = frameBox ? 'reel ' : '';
+  $('flash').classList.add('on'); setTimeout(() => $('flash').classList.remove('on'), 90); c.toBlob(q => q && save(q, kind, 'jpg'), 'image/jpeg', .95);
+}
 function record() {
   if (recorder) { recorder.stop(); return; }
   const type = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)), parts = [], reel = frameBox && canvas(1080, 1920), crop = reel && reel.getContext('2d'); if (crop) { crop.fillStyle = '#000'; crop.fillRect(0, 0, 1080, 1920); }
   const out = (reel || view).captureStream(30), r = recorder = new MediaRecorder(out, { mimeType: type, videoBitsPerSecond: 12e6 }); r.crop = crop; r.box = frameBox; r.ondataavailable = e => { if (e.data.size) parts.push(e.data); }; $('shape').disabled = true;
-  r.onstop = () => { recorder = null; out.getTracks().forEach(t => t.stop()); $('shape').disabled = false; $('rec').textContent = 'Record'; $('rec').classList.remove('on'); $('dot').hidden = true; resize(); const a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0'); a.href = URL.createObjectURL(new Blob(parts, { type })); a.download = `Flutter ${reel ? 'reel ' : ''}${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}.${type.includes('mp4') ? 'mp4' : 'webm'}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+  r.onstop = () => { recorder = null; out.getTracks().forEach(t => t.stop()); $('shape').disabled = false; $('rec').textContent = 'Record'; $('rec').classList.remove('on'); $('dot').hidden = true; resize(); save(new Blob(parts, { type }), reel ? 'reel ' : '', type.includes('mp4') ? 'mp4' : 'webm'); };
   r.start(1000); $('rec').textContent = 'Stop and save'; $('rec').classList.add('on'); $('dot').hidden = false;
 }
 let still = 0; function stir() { document.body.classList.remove('idle'); clearTimeout(still); still = setTimeout(() => { if (stream && $('signs').hidden && !$('bar').contains(document.activeElement && document.activeElement.matches(':focus-visible') ? document.activeElement : null)) document.body.classList.add('idle'); }, 3000); }
 for (const n of ['pointermove', 'pointerdown', 'keydown']) addEventListener(n, stir);
 const flip = b => { const v = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', v); return v; };
-$('go').onclick = () => start(); $('stop').onclick = () => halt(); $('rec').onclick = record; $('which').onchange = e => start(e.target.value);
+$('go').onclick = () => start(); $('stop').onclick = () => halt(); $('rec').onclick = record; $('snap').onclick = () => countdown ? uncount() : snap(); $('which').onchange = e => start(e.target.value);
 $('shape').onclick = e => { if (recorder) return; flip(e.currentTarget); resize(); };
 $('help').onclick = e => { $('signs').hidden = !flip(e.currentTarget); }; $('track').onclick = e => flip(e.currentTarget);
 $('full').onclick = () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); };
