@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Nothing may leave this device: the page may only load its own files, so nothing can be sent elsewhere. -->
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob: data:; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flutter</title>
+<meta name="description" content="A small ASCII butterfly that lands on your finger, on your webcam.">
+<style>@font-face{font-family:"IBM Plex Mono";font-weight:700;src:url(fonts/ibm-plex-mono-700.woff2)}@font-face{font-family:"Familjen Grotesk";font-weight:400 700;src:url(fonts/familjen-grotesk.woff2)}</style>
+<style>
+:root{color-scheme:dark;--ink:#f1f6fb;--soft:#b4c0d2;--line:#3b445a;--bar:#141824;--go:#3fe08f}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{height:100%}
+body{margin:0;background:#0b0d14;color:var(--ink);font:500 18px/1.4 "Familjen Grotesk",system-ui,sans-serif;overflow:hidden}
+#view{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
+body.idle{cursor:none}
+button{font:inherit;min-height:48px;border-radius:12px;border:1.5px solid var(--line);background:none;color:var(--ink);padding:8px 18px;cursor:pointer}
+button:hover{border-color:var(--ink)}button:focus-visible,select:focus-visible{outline:3px solid #fff;outline-offset:2px}
+button.main{background:var(--go);border-color:var(--go);color:#04210f;font-weight:700}button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#10131c}
+#start{position:fixed;inset:0;color:#10131c;display:grid;align-content:end;justify-items:start;gap:14px;padding:clamp(24px,6vw,88px)}
+h1{margin:0;font-size:clamp(52px,9vw,128px);line-height:.95}#start p{margin:0;max-width:34ch;color:#46505f;font-size:21px}#start button{font-size:21px;min-height:58px;padding:10px 28px;margin-top:8px}
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px 20px;background:var(--bar);transition:transform .25s}
+body.idle #bar{transform:translateY(110%)}#rec.on{background:#ff5a47;border-color:#ff5a47;color:#1c0300;font-weight:700}
+select{font:inherit;font-size:16px;min-height:48px;max-width:240px;border-radius:12px;border:1.5px solid var(--line);background:#0b0d14;color:var(--ink);padding:0 10px;margin-left:auto}
+#toast{position:fixed;left:20px;top:20px;max-width:min(460px,calc(100% - 40px));background:var(--bar);border-radius:12px;padding:10px 16px}
+#dot{position:fixed;right:22px;top:22px;width:16px;height:16px;border-radius:50%;background:#ff5a47}
+#signs{position:fixed;right:20px;bottom:90px;width:min(360px,calc(100% - 40px));background:var(--bar);border-radius:16px;padding:18px 20px}
+dl{margin:0;font-size:17px}dt{font-weight:700}dd{margin:0 0 8px;color:var(--soft)}dd:last-child{margin:0}
+@media (prefers-reduced-motion:reduce){#bar{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="view" role="img" aria-label="You on the webcam, with the butterfly"></canvas>
+<section id="start"><h1>Flutter</h1><p id="hint">A butterfly that visits you on your webcam. Nothing is uploaded; the picture stays on your device.</p><button class="main" id="go">Start</button></section>
+<div id="toast" role="status" hidden></div><div id="dot" hidden></div>
+<section id="signs" hidden><dl><dt>One finger, or a hand from the side</dt><dd>It lands on your finger</dd><dt>Open hand, fingers up</dt><dd>It comes to play</dd><dt>Close your hand on it</dt><dd>Caught. Open to let it go</dd><dt>Two fingers in a V</dt><dd>It does loops</dd><dt>Finger and thumb in a ring</dt><dd>It flies through</dd><dt>No hands</dt><dd>It visits your head or shoulder</dd></dl></section>
+<div id="bar" hidden><button id="rec">Record</button><button id="help" aria-pressed="false">Hand signs</button><button id="track" aria-pressed="false">Show tracking</button><button id="full">Full screen</button><button id="stop">Stop</button><select id="which" aria-label="Webcam" hidden></select></div>
+<video id="video" playsinline muted hidden></video>
+<script src="butterfly.js"></script>
+<script src="body.js"></script>
+<script src="life.js"></script>
+<script>
+{
+const CHARACTER = 5 / 774;               // locked letter size, as in every other version
+const $ = id => document.getElementById(id), view = $('view'), g = view.getContext('2d'), video = $('video'), bug = document.createElement('canvas'), cut = document.createElement('canvas'), cg = cut.getContext('2d');
+const art = new AsciiButterfly(bug), body = createBody();
+let caption = ''; const TALK = { friend: 'I see a finger', play: 'I see an open hand', caught: 'You caught it', free: 'You let it go', trick: 'I see two fingers', through: 'I see a ring', visit: 'Coming to visit you', drift: 'It floated off' };
+const life = createLife(art, act => { caption = TALK[act] || ''; });
+let trouble = ''; const W = 1280; let H = 720, D = 1, stream = null, hand = null, you = null, points = null, map = null;
+
+function resize() {
+  if (recorder) return;                  // a video keeps its shape until it is finished
+  H = Math.round(W * Math.max(.4, Math.min(1.9, innerHeight / innerWidth))); D = Math.max(1, Math.min(1.5, innerWidth * (devicePixelRatio || 1) / W));
+  view.width = cut.width = Math.round(W * D / 2) * 2; view.height = cut.height = Math.round(H * D / 2) * 2; life.resize(W, H, H * .02, H * CHARACTER, D);
+}
+/* ---------- The tracker runs in its own thread, so the butterfly never stutters ---------- */
+const bytes = id => { const s = atob($(id).textContent), a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); $(id).remove(); return a; };
+// As a website the tracker comes as separate files from the same address; in the single file it is built in.
+const FILES = { js: ['e-js', 'vision_bundle.cjs'], loader: ['e-loader', 'vision_wasm_internal.js'], wasm: ['e-wasm', 'vision_wasm_internal.wasm'], hand: ['e-hand', 'hand.task'], pose: ['e-pose', 'pose.task'] };
+const site = !$('e-js'), parcel = site ? Promise.all(Object.entries(FILES).map(async ([k, [, f]]) => { const r = await fetch('vendor/' + f); if (!r.ok) throw r.status; return [k, new Uint8Array(await r.arrayBuffer())]; })).then(Object.fromEntries) : null;
+if (parcel) parcel.catch(() => { trouble = 'The hand tracking could not be downloaded. Check your connection and reload the page.'; });
+let engine = null, ready = false, busy = false, sentAt = 0, gotAt = 0, poseAt = 0, seenTime = -1, speed = 0;
+async function wake() {
+  if (engine) return;
+  const code = `(() => { const get = self.fetch.bind(self); self.fetch = (a, b) => /^(blob|data):/.test(String(a && a.url || a)) ? get(a, b) : Promise.resolve(new Response('{}')); let H, P, n = 0; onmessage = async e => { const m = e.data; try {
+    if (m.js) { const u = (b, t) => URL.createObjectURL(new Blob([b], { type: t })), files = { wasmLoaderPath: u(m.loader, 'text/javascript'), wasmBinaryPath: u(m.wasm, 'application/wasm') };
+      const box = { exports: {} }; new Function('exports', 'module', new TextDecoder().decode(m.js))(box.exports, box); const V = box.exports;
+      const make = delegate => V.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: m.hand.slice(), delegate }, runningMode: 'VIDEO', numHands: 2 });
+      const pic = new OffscreenCanvas(640, 360); pic.getContext('2d').fillRect(0, 0, 640, 360); const time = q => { let t = 0; q.detectForVideo(pic, ++n); q.detectForVideo(pic, ++n); const a = performance.now(); for (let i = 0; i < 5; i++) q.detectForVideo(pic, ++n); return (performance.now() - a) / 5; };
+      H = await make('CPU'); const cpu = time(H); let chip = null, gpu = 1e9;             // keep whichever is quicker on this laptop
+      if (cpu > 9) try { chip = await make('GPU'); gpu = time(chip); } catch {}
+      if (chip && gpu < cpu * .75) { H.close(); H = chip; } else if (chip) chip.close();
+      P = await V.PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: m.pose, delegate: 'CPU' }, runningMode: 'VIDEO', numPoses: 1 }); postMessage({ ready: true, cpu, gpu }); return; }
+    const h = H.detectForVideo(m.pic, m.t), p = m.body ? P.detectForVideo(m.pic, m.t) : null; m.pic.close(); postMessage({ hands: h.landmarks, world: h.worldLandmarks, body: p && (p.landmarks[0] || []) });
+  } catch (x) { postMessage({ error: String(x && x.message || x) }); } }; })();`;
+  try { engine = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))); } catch (e) { trouble = 'Hand tracking could not start here. Try the latest Chrome, Edge or Safari.'; return; }
+  engine.onerror = () => { trouble = 'Hand tracking stopped. Reload the page to start it again.'; };
+  engine.onmessage = ({ data: m }) => {
+    busy = false; if (m.error) { console.warn(m.error); trouble = ready ? '' : 'Hand tracking could not start here. Try the latest Chrome, Edge or Safari.'; return; }
+    if (m.ready) { ready = true; console.info('tracker ms: processor ' + m.cpu.toFixed(0) + ', graphics ' + (m.gpu < 1e8 ? m.gpu.toFixed(0) : '-')); return; }
+    if (!stream || !map) return; const now = performance.now(), dt = Math.min(.25, (now - (gotAt || now - 40)) / 1000); gotAt = now; speed += (1 / dt - speed) * .1;
+    const put = q => ({ x: map.x + (1 - q.x) * map.w, y: map.y + q.y * map.h, v: q.visibility ?? 1 });       // mirrored, like the picture
+    const { b } = life; hand = body.hands(dt, m.hands.map((h, i) => ({ p: h.map(put), w: m.world[i] })), { x: b.x, y: b.y, u: life.unit, free: ['play', 'friend', 'fly', 'hello', 'glide', 'drift', 'visit', 'caught'].includes(life.act) }, W);
+    if (m.body) { points = m.body.length ? m.body.map(put) : null; you = body.you(Math.min(.8, (now - poseAt) / 1000 || .15), points, W, H); poseAt = now; }
+  };
+  let load; try { load = site ? await parcel : Object.fromEntries(Object.entries(FILES).map(([k, [id]]) => [k, bytes(id)])); } catch { return; } engine.postMessage(load, Object.values(load).map(a => a.buffer));
+}
+async function send() {
+  if (!ready || busy || !stream || video.readyState < 2 || video.currentTime === seenTime) return;
+  busy = true; seenTime = video.currentTime; const t = performance.now(), withBody = t - poseAt > (hand && hand.sign ? 700 : 160);
+  try { const w = 640, pic = await createImageBitmap(video, { resizeWidth: w, resizeHeight: Math.round(w * video.videoHeight / video.videoWidth) }); engine.postMessage({ pic, t: sentAt = Math.max(sentAt + 1, t), body: withBody }, [pic]); } catch { busy = false; }
+}
+/* ---------- Picture ---------- */
+const FINGERS = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
+function handOver() {                      // paint the hand again on top, so the butterfly can go behind it
+  const h = body.raw.reduce((a, q) => !a || (hand && Math.hypot(q.palm.x - hand.palm.x, q.palm.y - hand.palm.y) < Math.hypot(a.palm.x - hand.palm.x, a.palm.y - hand.palm.y)) ? q : a, null); if (!h) return;
+  const p = h.p, r = h.palm.r / .42; cg.setTransform(D, 0, 0, D, 0, 0); cg.globalCompositeOperation = 'source-over'; cg.clearRect(0, 0, W, H); cg.filter = 'blur(2px)'; cg.strokeStyle = cg.fillStyle = '#000'; cg.lineCap = cg.lineJoin = 'round';
+  cg.lineWidth = r * .2; for (const f of FINGERS) { cg.beginPath(); f.forEach(i => cg.lineTo(p[i].x, p[i].y)); cg.stroke(); }
+  cg.beginPath(); [0, 1, 5, 9, 13, 17].forEach(i => cg.lineTo(p[i].x, p[i].y)); cg.closePath(); cg.fill(); cg.lineWidth = r * .24; cg.stroke(); cg.filter = 'none';
+  cg.globalCompositeOperation = 'source-in'; film(cg); g.drawImage(cut, 0, 0, W, H);
+}
+const film = c => { c.save(); c.translate(2 * map.x + map.w, 0); c.scale(-1, 1); c.drawImage(video, map.x, map.y, map.w, map.h); c.restore(); };
+let last = performance.now(), frames = 0, fps = 0, dark = 0;
+function frame() {
+  requestAnimationFrame(frame); const now = performance.now(), dt = Math.min(.05, (now - last) / 1000); last = now; frames++;
+  g.setTransform(D, 0, 0, D, 0, 0);
+  if (stream && video.readyState >= 2) { const k = Math.max(W / video.videoWidth, H / video.videoHeight), w = video.videoWidth * k, h = video.videoHeight * k; map = { x: (W - w) / 2, y: (H - h) / 2, w, h }; film(g); send(); if (now - gotAt > 1200) hand = you = null; }
+  else { g.fillStyle = '#f4f6f8'; g.fillRect(0, 0, W, H); hand = you = null; }
+  life.live(dt, hand, you); life.paint(now / 1000); g.drawImage(bug, 0, 0, W, H);
+  if (life.b.behind && stream && map) handOver();
+  if (stream && $('track').getAttribute('aria-pressed') === 'true') marks();
+}
+function marks() {
+  g.lineWidth = 3; g.strokeStyle = '#19c3dc'; g.fillStyle = '#ffd24a';
+  for (const h of body.raw) { for (const f of FINGERS) { g.beginPath(); g.moveTo(h.p[0].x, h.p[0].y); f.forEach(i => g.lineTo(h.p[i].x, h.p[i].y)); g.stroke(); } for (const i of [4, 8, 12, 16, 20]) { g.beginPath(); g.arc(h.p[i].x, h.p[i].y, 6, 0, 7); g.fill(); } if (h.hole) { g.beginPath(); g.arc(h.hole.x, h.hole.y, h.hole.r, 0, 7); g.stroke(); } }
+  g.fillStyle = '#3fe08f'; if (you) for (const q of you.seats) if (q) { g.beginPath(); g.arc(q.x, q.y, 7, 0, 7); g.fill(); }
+}
+setInterval(() => { fps = frames; frames = 0; }, 1000);
+/* ---------- One line of help, only when it is needed ---------- */
+let hintUntil = 0; const tiny = document.createElement('canvas'); tiny.width = 32; tiny.height = 18; const tg = tiny.getContext('2d', { willReadFrequently: true });
+setInterval(() => {
+  if (!stream) { $('toast').hidden = true; return; }
+  if (video.readyState >= 2) { tg.drawImage(video, 0, 0, 32, 18); const d = tg.getImageData(0, 0, 32, 18).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += Math.max(d[i], d[i + 1], d[i + 2]); dark = s / 576 < 38 ? dark + 1 : 0; }
+  const on = $('track').getAttribute('aria-pressed') === 'true';
+  const t = trouble || (!ready ? 'Getting the hand tracking ready' : performance.now() < hintUntil ? 'Hold up one finger and keep it still' : dark > 6 && !hand ? 'It is too dark to see your hands. Switch on a light' : on ? (body.raw.length ? caption || 'I see a hand, but not a sign' : you ? 'I see you' : 'I see nobody') + `. ${Math.round(speed)} looks and ${fps} frames a second` : '');
+  $('toast').hidden = !t; if (t && $('toast').textContent !== t) $('toast').textContent = t;
+  if (!ready) hintUntil = performance.now() + 9000; else if (hand && hand.sign) hintUntil = 0;
+}, 300);
+/* ---------- Camera and buttons ---------- */
+const why = e => ({ NotAllowedError: 'The webcam is blocked. Allow the camera for this page in your browser, then press Start again.', NotFoundError: 'No webcam was found on this device.', NotReadableError: 'Another app is using the webcam. Close it and press Start again.' })[e && e.name] || 'The webcam could not start. Try the latest Chrome, Edge or Safari.';
+async function start(id) {
+  $('go').disabled = true;
+  try {
+    halt(true); const size = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, s = await navigator.mediaDevices.getUserMedia({ audio: false, video: id ? { deviceId: { exact: id }, ...size } : { facingMode: 'user', ...size } });
+    stream = s; video.srcObject = s; await video.play(); const tr = s.getVideoTracks()[0]; tr.onended = () => { if (stream === s) { halt(); $('hint').textContent = 'The webcam was unplugged or taken by another app. Press Start to try again.'; } };
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); $('which').replaceChildren(...cams.map((d, i) => new Option(d.label || 'Webcam ' + (i + 1), d.deviceId))); $('which').value = tr.getSettings().deviceId || ''; $('which').hidden = cams.length < 2;
+    $('start').hidden = true; $('bar').hidden = false; hintUntil = performance.now() + 9000; navigator.wakeLock?.request('screen').catch(() => {}); life.choose('auto'); stir(); setTimeout(wake, 60);
+  } catch (e) { halt(); $('hint').textContent = why(e); }
+  $('go').disabled = false;
+}
+function halt(quiet) { if (recorder) recorder.stop(); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; hand = you = points = null; body.raw = []; body.reset(); if (quiet) return; $('start').hidden = false; $('bar').hidden = $('signs').hidden = true; $('help').setAttribute('aria-pressed', false); document.body.classList.remove('idle'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+let recorder = null;
+function record() {
+  if (recorder) { recorder.stop(); return; }
+  const type = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)), parts = [], film = view.captureStream(30);
+  const r = recorder = new MediaRecorder(film, { mimeType: type, videoBitsPerSecond: 12e6 }); r.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+  r.onstop = () => { recorder = null; film.getTracks().forEach(t => t.stop()); $('rec').textContent = 'Record'; $('rec').classList.remove('on'); $('dot').hidden = true; resize(); const a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0'); a.href = URL.createObjectURL(new Blob(parts, { type })); a.download = `Flutter ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}.${type.includes('mp4') ? 'mp4' : 'webm'}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+  r.start(1000); $('rec').textContent = 'Stop and save'; $('rec').classList.add('on'); $('dot').hidden = false;
+}
+let still = 0; function stir() { document.body.classList.remove('idle'); clearTimeout(still); still = setTimeout(() => { if (stream && $('signs').hidden && !$('bar').contains(document.activeElement && document.activeElement.matches(':focus-visible') ? document.activeElement : null)) document.body.classList.add('idle'); }, 3000); }
+for (const n of ['pointermove', 'pointerdown', 'keydown']) addEventListener(n, stir);
+const flip = b => { const v = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', v); return v; };
+$('go').onclick = () => start(); $('stop').onclick = () => halt(); $('rec').onclick = record; $('which').onchange = e => start(e.target.value);
+$('help').onclick = e => { $('signs').hidden = !flip(e.currentTarget); }; $('track').onclick = e => flip(e.currentTarget);
+$('full').onclick = () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); };
+addEventListener('fullscreenchange', () => { $('full').textContent = document.fullscreenElement ? 'Leave full screen' : 'Full screen'; });
+addEventListener('resize', resize);
+resize(); life.choose('auto'); document.fonts.load('700 20px "IBM Plex Mono"').then(resize, () => {}); frame();
+window.flutter = { life, body, get hand() { return hand; }, get you() { return you; }, get ready() { return ready; }, get trouble() { return trouble; }, get speed() { return speed; } };
+}
+</script>
+</body>
+</html>
