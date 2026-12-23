@@ -11,7 +11,7 @@ function readFingers(p, w) {
   // Thumb well clear of the hand and straight.
   const thumb = gap(4, 5) > size * .55 && gap(4, 9) > size * .62 && dot(sub(w[3], w[2]), sub(w[4], w[3])) > .6;
 
-  if (pinch && [1, 2, 3].filter(i => up[i]).length >= 2) {
+  if (pinch && [1, 2, 3].filter(i => up[i]).length >= 2 && ay < 0 && Math.abs(ax) < Math.abs(ay) * 1.1) {
     const loop = [2, 3, 4, 8, 7, 6, 5].map(i => p[i]), x = loop.reduce((s, q) => s + q.x, 0) / 7, y = loop.reduce((s, q) => s + q.y, 0) / 7; let r = 1e9;
     loop.forEach((a, i) => { const b = loop[(i + 1) % 7], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1))); r = Math.min(r, Math.hypot(a.x + dx * t - x, a.y + dy * t - y)); });
     out.sign = 'ring'; out.hole = { x, y, r: Math.max(8, r - palmLen * .06) };

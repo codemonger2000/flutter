@@ -27,11 +27,13 @@ function make(i) {
 }
 bugs.push(make(0));
 const lead = bugs[0];
-function resize(w, h, em, dpr, frame) {
-  const first = !home; W = w; H = h; home = frame || { x: 0, y: 0, w, h }; cap = Math.max(W, Math.sqrt(W * H)) * .046; if (frame) cap = Math.min(cap, frame.w * .098); art.resize(W, H, dpr, em); if (first) Object.assign(lead, { x: W * .62, y: H * .4, z: 1, u: cap * .7 });
+let room = false, ledge = () => null, spots = [];         // room: the back camera, looking away from the user. spots: places held in the picture
+function resize(w, h, em, dpr, frame, biggest) {
+  const first = !home; W = w; H = h; home = frame || { x: 0, y: 0, w, h }; cap = biggest || W * .046; if (frame) cap = Math.min(cap, frame.w * .098); art.resize(W, H, dpr, em); if (first) Object.assign(lead, { x: W * .62, y: H * .4, z: 1, u: cap * .7 });
 }
 const go = (b, act, m = {}) => { b.act = act; b.T = 0; b.m = m; if (b.lead) onAct(act); };
-const sizeAt = (b, z) => Math.min(cap, base * b.grade / z);
+let most = 59, zoom = 1;                    // most: the biggest one may be right now
+const sizeAt = (b, z) => Math.min(most, base * b.grade / z);
 const flap = (b, rate, mid, amp) => { b.want.rate = rate; b.want.mid = mid; b.want.amp = amp; };
 const to = (b, x, y, z, speed) => Object.assign(b.want, { x, y, z, speed: speed * base });
 const away = b => Math.hypot(b.want.x - b.x, b.want.y - b.y);
@@ -44,7 +46,7 @@ function free(b) {
   if (!you) return null; const s = base, ok = you.seats.filter(q => q.x > s * .8 && q.x < W - s * .8 && q.y > s * 1.1 && q.y < H - s * .3 && !taken(q.key, b) && q.key !== b.last && (seatInfo.get(q.key)?.pace ?? 0) < 1.1);
   if (!ok.length) return null; const w = ok.map(q => ({ nose: b.lead ? 1.5 : .5, head: 1.3, lear: 1.1, rear: 1.1 })[q.key] ?? 1); let r = Math.random() * w.reduce((a, c) => a + c, 0); for (let i = 0; i < ok.length; i++) if ((r -= w[i]) <= 0) return ok[i]; return ok[0];
 }
-const seatOf = key => you && you.seats.find(q => q.key === key);
+const seatOf = key => spots.find(q => q.key === key) || (you && you.seats.find(q => q.key === key));
 // Where the middle of the butterfly goes when its feet are on a seat.
 const onSeat = (q, u) => [q.x + (q.side || 0) * u * .16, q.y - u * (q.side ? .2 : q.key === 'nose' ? .4 : .43)];
 function perchOn(b, foot, speed) {          // fly to a spot and touch down; true once standing
@@ -60,23 +62,23 @@ function sitStill(b, foot, stir = 0) {       // stir: 0 calm, 1 about to leave
 const ACTS = {
   // Round the person in depth: past one shoulder, behind the head, out the other side.
   roam(b) {
-    const m = b.m, c = you ? { x: you.x, y: you.y, r: you.w * 2.5, h: you.w } : { x: home.x + home.w / 2, y: H * .42, r: home.w * .33, h: H * .13 };
+    const m = b.m, c = you ? { x: you.x, y: you.y, r: clamp(W * .55, you.w * 1.25, you.w * 2.5), h: you.w } : { x: home.x + home.w / 2, y: H * .42, r: home.w * .33, h: H * .13 };
     m.a ??= Math.atan2((b.z - 1) * 2, (b.x - c.x) / c.r); m.way ??= Math.random() < .5 ? 1 : -1; m.left ??= b.lead ? rand(2.5, 5) : rand(3, 9);
     if (m.x === undefined || (m.t -= dt) < 0 || away(b) < base * .6) {
       m.a += m.way * rand(.55, 1.15); m.t = 1.7; const back = Math.sin(m.a) > 0 && !(you && m.left - b.T < 2), r = c.r * rand(.75, 1.25);
-      m.x = c.x + Math.cos(m.a) * r; m.y = c.y + c.h * (back ? rand(-1.2, .5) : Math.random() < .5 ? rand(1.5, 2.4) : rand(-2, -1.4)); m.z = back ? 1 + Math.sin(m.a) * .55 : 1 - Math.abs(Math.sin(m.a)) * .2;
+      m.x = clamp(c.x + Math.cos(m.a) * r, -b.u * .5, W + b.u * .5); m.y = c.y + c.h * (back ? rand(-1.2, .5) : Math.random() < .5 ? rand(1.5, 2.4)   : rand(-2, -1.4)); m.y = clamp(m.y, b.u * .6, H - b.u * .6); m.z = back ? 1 + Math.sin(m.a) * .55 : 1 - Math.abs(Math.sin(m.a)) * .2;
       if (Math.random() < .14) m.way *= -1;
     }
     to(b, m.x, m.y, m.z, 5.2); b.want.wild = 1; (b.age * .9 + b.i) % 2.6 > 2.1 ? flap(b, 3, .4, .12) : flap(b, 22, .36, .84);
-    if (b.T > m.left && you) { const q = free(b); if (q) go(b, 'visit', { seat: q.key }); else m.left = b.T + 1; }
+    if (b.T > m.left) { const q = (you && !(room && Math.random() < .4) && free(b)) || ledge(b); if (q) go(b, 'visit', { seat: q.key || q }); else m.left = b.T + 1; }
   },
   // Straight to a seat on the person: shoulder, ear, nose, hair.
   visit(b) {
     const m = b.m, q = seatOf(m.seat); if (!q) { m.lost = (m.lost || 0) + dt; flap(b, 20, .4, .75); if (m.lost > .5) go(b, 'roam'); return; } m.lost = 0;
     const foot = onSeat(q, b.u), pace = seatInfo.get(m.seat)?.pace ?? 0;
-    if (!m.sat) { if (perchOn(b, foot, 9)) { m.sat = true; m.for = b.keen < .5 ? rand(14, 26) : rand(7, 14); m.at = b.T; } else if (b.T > 5) go(b, 'roam'); return; }
+    if (!m.sat) { if (perchOn(b, foot, 9)) { m.sat = true; m.for = m.tap ? rand(25, 40) : b.keen < .5 ? rand(14, 26) : rand(7, 14); m.at = b.T; } else if (b.T > 5) go(b, 'roam'); return; }
     if (pace > 1.7) { b.last = null; go(b, 'startle', { from: [q.x, q.y] }); return; }
-    if (m.seat === 'nose') b.want.u = sizeAt(b, 1) * .74;            // small enough to see past
+    if (m.seat === 'nose' && !room) b.want.u = sizeAt(b, 1) * .74;            // small enough to see past
     sitStill(b, foot, clamp((pace - .2) / .8, 0, 1)); if (b.T - m.at > m.for) { b.last = m.seat; go(b, 'roam', { left: rand(2, 4) }); }
   },
   // You moved too fast: off it goes, up and out, and back once you are still.
@@ -130,6 +132,9 @@ const ACTS = {
 };
 function bring() { for (let i = 1; i <= FRIENDS; i++) { const b = make(i); b.u = base * b.grade; go(b, 'arrive'); bugs.push(b); } party = 2; }
 function invite() { if (party) return; party = 1; go(lead, 'leave'); }
+// Someone touched the picture: the best placed butterfly goes and sits there.
+function call(key, x, y) { const able = bugs.filter(b => !b.hidden && !FIXED.includes(b.act) && !b.m.tap); const b = (able.length ? able : [lead]).sort((p, q) => Math.hypot(p.x - x, p.y - y) - Math.hypot(q.x - x, q.y - y))[0]; if (FIXED.includes(b.act)) return; go(b, 'visit', { seat: key, tap: true }); b.back = false; }
+const inUse = key => bugs.some(b => b.act === 'visit' && b.m.seat === key);
 function bye() { if (party !== 2) return; party = 0; for (const b of bugs) if (!b.lead) go(b, 'leave', { wait: b.i * .18 }); }
 
 const SIGNS = { land: 'finger', play: 'play', loop: 'trick', ring: 'through' }, FIXED = ['leave', 'gone', 'arrive', 'free', 'caught'], ONCE = ['trick', 'through'], HANDS = ['finger', 'play'];
@@ -145,8 +150,12 @@ function decide(b, sign) {
 /* s: { hand, you, covered(x, y) }. hand: { sign, held, calm, pace, caught, over, palm, hole, spots, z } */
 function live(step, s = {}) {
   dt = step; now += dt; hand = s.hand || null; const had = you; you = s.you || null; covered = s.covered || (() => 0); const near = r => 1 - Math.exp(-dt * r);
-  base += ((you ? clamp(you.w * .3, cap * .52, cap * .92) : cap * .8) - base) * near(had ? 1.5 : 6);
-  if (you) for (const q of you.seats) { const o = seatInfo.get(q.key); let pace = 0; if (o && now - o.at < .3) { const v = Math.hypot(q.x - o.x, q.y - o.y) / you.w / dt; pace = o.pace + (Math.min(v, 9) - o.pace) * near(v > o.pace ? 11 : 4); } seatInfo.set(q.key, { x: q.x, y: q.y, at: now, pace }); }
+  // On the back camera size follows the picture: close up on a face it is as big as a real one would be. Facing the user it stays small.
+  const head = you ? you.w : room && hand ? hand.palm.r * 3.8 : 0, grow = s.grow || 1; zoom = s.zoom || 1; if (grow !== 1) { base *= grow; for (const b of bugs) { b.x = W / 2 + (b.x - W / 2) * grow; b.y = H / 2 + (b.y - H / 2) * grow; b.u *= grow; if (b.m.x !== undefined) { b.m.x = W / 2 + (b.m.x - W / 2) * grow; b.m.y = H / 2 + (b.m.y - H / 2) * grow; } } }
+  const fit = room ? clamp(head ? head * .3 : cap * .68 * zoom, cap * .4, W * .21) : head ? clamp(head * .3, cap * .52, cap * .92) : cap * .8; base += (fit - base) * near(had ? 1.5 : 6); most = room ? Math.max(base * 1.15, cap * .4) : cap;
+  spots = s.spots || []; const [sx, sy] = s.shift || [0, 0];
+  if (sx || sy) for (const b of bugs) if (!b.m.sat) { b.x += sx; b.y += sy; if (b.m.x !== undefined && b.act !== 'arrive') { b.m.x += sx; b.m.y += sy; if (b.m.x < 0 || b.m.x > W || b.m.y < 0 || b.m.y > H) b.m.t = 0; } }       // the phone turned: they stay where they were in the room
+  for (const q of [...(you ? you.seats : []), ...spots]) { const own = q.w || you.w; const o = seatInfo.get(q.key); let pace = 0; if (o && now - o.at < .3) { const v = Math.hypot(q.x - o.x - sx, q.y - o.y - sy) / own / dt; pace = o.pace + (Math.min(v, 9) - o.pace) * near(v > o.pace ? 11 : 4); } seatInfo.set(q.key, { x: q.x, y: q.y, at: now, pace }); }
   if (you && !had) for (const b of bugs) if (b.act === 'roam') b.m.left = b.T + (b.lead ? .15 : rand(.3, 2.5));        // someone came in: go and say hello
   const sign = hand && SIGNS[hand.sign] ? hand.sign : null; noHand = hand && (hand.sign || hand.caught) ? 0 : noHand + dt;
   if (sign && sign !== lastSign) for (const b of bugs) { b.join = b.lead || Math.random() < b.keen; b.joinAt = now + (b.lead ? 0 : rand(.05, .9)); } if (sign || !hand) lastSign = sign;
@@ -169,12 +178,12 @@ function move(b, near) {
     if (you && !b.back && b.act !== 'visit' && b.act !== 'finger' && !w.loose) { const rx = you.w * .75 + b.u, ry = you.w * .95 + b.u, ox = (b.x - you.x) / rx, oy = (b.y - you.y) / ry, e = Math.hypot(ox, oy) || .01; if (e < 1) { const f = (1 - e) * base * 14; ax += ox / e * f; ay += oy / e * f; } }      // no flying across the face
     const k = near(6.5 * w.firm); b.vx += (ax - b.vx) * k; b.vy += (ay - b.vy) * k; b.vz += (clamp((w.z - b.z) * 2.2, -.9, .9) - b.vz) * near(5); b.x += b.vx * dt; b.y += b.vy * dt; b.z = clamp(b.z + b.vz * dt, .72, 1.75);
   }
-  if (!w.loose) { b.x = clamp(b.x, b.u * .8, W - b.u * .8); b.y = clamp(b.y, b.u * .8, H - b.u * .3); }
+  if (!w.loose) { const o = room ? -b.u * 4 : b.u * .8; b.x = clamp(b.x, o, W - o); b.y = clamp(b.y, o, H - (room ? o : b.u * .3)); }        // in a room it may be left behind, and flies back in
   // It may only slip behind the person, or come out again, where the person is not in the way.
   const behind = b.z > 1.03 && !seated; if (behind !== b.back) { const r = b.u; if (Math.max(covered(b.x, b.y), covered(b.x - r, b.y), covered(b.x + r, b.y), covered(b.x, b.y - r * .8), covered(b.x, b.y + r * .7)) < .2) b.back = behind; }
   const speed = Math.hypot(b.vx, b.vy); if (!w.q) { const deep = -b.vz * base * 9; if (speed + Math.abs(deep) > base * .5) { const l = Math.hypot(b.vx, deep) + base * .4, bank = clamp((w.x - b.x) / (base * 5), -.5, .5); b.want.q = aim([b.vx, -b.vy * .7 + l * .42, deep + base * .25], [bank, 1, .55]); } }
   if (b.want.q) b.q = slerp(b.q, b.want.q, near(w.turn));
-  const u = w.u ?? sizeAt(b, b.z); b.u = Math.min(cap, b.u * Math.pow(u / b.u, near(w.grow)));
+  const u = w.u ?? sizeAt(b, b.z); b.u = Math.min(most, b.u * Math.pow(u / b.u, near(w.grow)));
   b.mid += (w.mid - b.mid) * near(7); b.amp += (w.amp - b.amp) * near(7); b.rate += (w.rate - b.rate) * near(8); b.legs += (w.legs - b.legs) * near(6); b.phase += b.rate * dt;
 }
 /* layer: 'back' behind the person, 'palm' behind the hand, 'front'. Returns the ones drawn. */
@@ -184,5 +193,5 @@ function paint(layer) {
   for (const b of list) { const lift = Math.min(1, b.rate / 16) * b.amp * (1 - b.legs); b.py = b.y + b.u * .15 * lift * Math.cos(b.phase); art.add({ coat: b.coat, m: matrix(b.q), centre: [0, .05, .1], x: b.x, y: b.py, unit: b.u, wing: Math.min(1.52, b.mid + b.amp * Math.sin(b.phase)), lag: Math.cos(b.phase) * Math.min(1.6, .3 + b.rate / 14) * Math.min(1, b.amp * 1.6), time: b.age, legs: b.legs, walk: 0, gait: 0, deep: b.z * 60 + b.i * .01, fog: clamp((b.z - 1) * .4, 0, .28) }); }
   if (list.length || art.dirty) art.show(); art.dirty = list.length > 0; return list;
 }
-return { bugs, lead, resize, live, paint, invite, bye, layerOf, get act() { return lead.act; }, get sitting() { return bugs.some(b => b.act === 'visit' && b.m.sat); }, get behind() { return bugs.some(b => b.back && !b.hidden); }, get party() { return party; }, get cap() { return cap; }, get base() { return base; }, seatInfo };
+return { bugs, lead, resize, live, paint, invite, bye, call, inUse, layerOf, set room(v) { room = v; }, set ledge(f) { ledge = f; }, get act() { return lead.act; }, get sitting() { return bugs.some(b => b.act === 'visit' && b.m.sat); }, get behind() { return bugs.some(b => b.back && !b.hidden); }, get party() { return party; }, get cap() { return cap; }, get base() { return base; }, seatInfo };
 }
